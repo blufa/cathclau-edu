@@ -180,8 +180,10 @@ class ClasseServiceTest {
         Classe classe = Classe.builder().id(9L).tenantId(10L).grade(Grade.SEPTIEME).build();
         when(classeRepository.findById(9L)).thenReturn(Optional.of(classe));
         when(referentielRepository.findSubjectsByTenantId(10L)).thenReturn(java.util.List.of(
-                Matiere.builder().id(400L).tenantId(10L).label("Français (Dictée - Questions)").coefficient(java.math.BigDecimal.valueOf(2)).build(),
-                Matiere.builder().id(401L).tenantId(10L).label("Français (Rédaction)").coefficient(java.math.BigDecimal.ONE).build()));
+                Matiere.builder().id(400L).tenantId(10L).label("Français (Dictée - Questions)")
+                        .coefficient(java.math.BigDecimal.valueOf(2)).cycle(SchoolCycle.COLLEGE).build(),
+                Matiere.builder().id(401L).tenantId(10L).label("Français (Rédaction)")
+                        .coefficient(java.math.BigDecimal.ONE).cycle(SchoolCycle.COLLEGE).build()));
         when(classeRepository.findSubjectsByClassId(9L)).thenReturn(java.util.List.of());
         when(classeRepository.saveClassSubject(any())).thenAnswer(i -> i.getArgument(0));
 

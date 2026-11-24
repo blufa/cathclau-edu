@@ -123,16 +123,22 @@ public class ClasseService implements GererClasseUseCase {
             modeles = List.of(new gn.lacaeducation.academics.domain.referentiel.MatiereModele(
                     "FRAN", "Français", java.math.BigDecimal.ONE));
         }
+        // Recherche par (libellé, cycle) — jamais le libellé seul (même matière, coefficient
+        // différent selon le cycle, voir ReferentielAcademicsService#importerMatieresMepua) : sinon
+        // "Français (Dictée - Questions)" importée pour le Primaire (coef 1) serait réutilisée à tort
+        // pour une classe de Collège (qui en attend une à coef 2).
+        gn.lacaeducation.academics.domain.valueobject.SchoolCycle cycleClasse =
+                classe.getGrade() != null ? classe.getGrade().mepuaCycle() : null;
         List<Matiere> existantes = referentielRepository.findSubjectsByTenantId(classe.getTenantId());
         List<ClasseMatiere> result = new java.util.ArrayList<>();
         for (gn.lacaeducation.academics.domain.referentiel.MatiereModele modele : modeles) {
             Matiere matiere = existantes.stream()
-                    .filter(m -> m.getLabel().equalsIgnoreCase(modele.libelle()))
+                    .filter(m -> m.getLabel().equalsIgnoreCase(modele.libelle()) && Objects.equals(m.getCycle(), cycleClasse))
                     .findFirst()
                     .orElseGet(() -> referentielRepository.saveSubject(
                             Matiere.builder().tenantId(classe.getTenantId()).label(modele.libelle())
                                     .coefficient(modele.coefficient())
-                                    .cycle(classe.getGrade() != null ? classe.getGrade().mepuaCycle() : null)
+                                    .cycle(cycleClasse)
                                     .build()));
             result.add(assignSubject(classId, matiere.getId(), teacherId, modele.coefficient(), code, specialty));
         }

@@ -119,12 +119,18 @@ public class ReferentielAcademicsService implements GererReferentielUseCase {
     @Override
     public List<Matiere> importerMatieresMepua(Long tenantId, SchoolCycle cycle, String serie) {
         List<MatiereModele> modeles = CatalogueMepua.pour(cycle, serie);
-        Set<String> labelsExistants = referentielRepository.findSubjectsByTenantId(tenantId).stream()
+        // Doublon jugé par (libellé, cycle) — jamais par le seul libellé (§retour utilisateur : "il
+        // faut catégoriser les matières par cycles, parce qu'elles n'ont pas le même coef") : une même
+        // matière (ex. Mathématiques) a un coefficient différent selon le cycle (Collège 4, Lycée
+        // Littéraire 1, Lycée Scientifique 4) — importer un second cycle ne doit jamais être ignoré
+        // juste parce que le libellé existe déjà sous un AUTRE cycle (ou sans cycle, legacy).
+        Set<String> existantesPourCeCycle = referentielRepository.findSubjectsByTenantId(tenantId).stream()
+                .filter(m -> cycle.equals(m.getCycle()))
                 .map(m -> m.getLabel().toLowerCase())
                 .collect(Collectors.toSet());
         List<Matiere> creees = new ArrayList<>();
         for (MatiereModele modele : modeles) {
-            if (labelsExistants.contains(modele.libelle().toLowerCase())) continue;
+            if (existantesPourCeCycle.contains(modele.libelle().toLowerCase())) continue;
             creees.add(referentielRepository.saveSubject(
                     Matiere.builder().tenantId(tenantId).label(modele.libelle())
                             .coefficient(modele.coefficient()).cycle(cycle).build()));
