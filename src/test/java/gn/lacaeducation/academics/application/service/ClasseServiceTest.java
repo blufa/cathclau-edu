@@ -10,7 +10,9 @@ import gn.lacaeducation.academics.domain.Classe;
 import gn.lacaeducation.academics.domain.ClasseMatiere;
 import gn.lacaeducation.academics.domain.EmploiDuTemps;
 import gn.lacaeducation.academics.application.port.out.ReferentielRepository;
+import gn.lacaeducation.academics.domain.Matiere;
 import gn.lacaeducation.academics.domain.Niveau;
+import gn.lacaeducation.academics.domain.valueobject.Grade;
 import gn.lacaeducation.academics.domain.valueobject.SchoolCycle;
 import gn.lacaeducation.academics.domain.valueobject.StatutAnneeScolaire;
 import gn.lacaeducation.common.BusinessRuleException;
@@ -127,5 +129,65 @@ class ClasseServiceTest {
         verify(classeRepository).deleteClassSubjectById(102L);
         verify(emploiDuTempsRepository).deleteById(201L);
         verify(classeRepository).deleteById(6L);
+    }
+
+    @Test
+    void assignFrancais_college_createsAndAssignsDicteeAndRedactionWithOfficialCoefficients() {
+        Classe classe = Classe.builder().id(7L).tenantId(10L).grade(Grade.SEPTIEME).build();
+        when(classeRepository.findById(7L)).thenReturn(Optional.of(classe));
+        when(referentielRepository.findSubjectsByTenantId(10L)).thenReturn(java.util.List.of());
+        when(referentielRepository.saveSubject(any())).thenAnswer(i -> {
+            Matiere m = i.getArgument(0);
+            m.setId(m.getLabel().contains("Dictée") ? 201L : 202L);
+            return m;
+        });
+        when(classeRepository.findSubjectsByClassId(7L)).thenReturn(java.util.List.of());
+        when(classeRepository.saveClassSubject(any())).thenAnswer(i -> i.getArgument(0));
+
+        var result = service.assignFrancais(7L, 5L, null, null);
+
+        assertThat(result).hasSize(2);
+        assertThat(result).extracting(ClasseMatiere::getSubjectId).containsExactlyInAnyOrder(201L, 202L);
+        assertThat(result).extracting(ClasseMatiere::getCoefficient)
+                .containsExactlyInAnyOrder(new java.math.BigDecimal("2"), new java.math.BigDecimal("1"));
+        org.mockito.ArgumentCaptor<Matiere> captor = org.mockito.ArgumentCaptor.forClass(Matiere.class);
+        verify(referentielRepository, org.mockito.Mockito.times(2)).saveSubject(captor.capture());
+        assertThat(captor.getAllValues()).extracting(Matiere::getLabel)
+                .containsExactlyInAnyOrder("Français (Dictée - Questions)", "Français (Rédaction)");
+    }
+
+    @Test
+    void assignFrancais_lycee_assignsSingleFrancaisWithSerieCoefficient() {
+        Classe classe = Classe.builder().id(8L).tenantId(10L).grade(Grade.TERMINALE).serie("LITTERAIRE").build();
+        when(classeRepository.findById(8L)).thenReturn(Optional.of(classe));
+        when(referentielRepository.findSubjectsByTenantId(10L)).thenReturn(java.util.List.of());
+        when(referentielRepository.saveSubject(any())).thenAnswer(i -> { Matiere m = i.getArgument(0); m.setId(300L); return m; });
+        when(classeRepository.findSubjectsByClassId(8L)).thenReturn(java.util.List.of());
+        when(classeRepository.saveClassSubject(any())).thenAnswer(i -> i.getArgument(0));
+
+        var result = service.assignFrancais(8L, 5L, null, null);
+
+        assertThat(result).hasSize(1);
+        assertThat(result.get(0).getSubjectId()).isEqualTo(300L);
+        assertThat(result.get(0).getCoefficient()).isEqualByComparingTo("4");
+        org.mockito.ArgumentCaptor<Matiere> captor = org.mockito.ArgumentCaptor.forClass(Matiere.class);
+        verify(referentielRepository).saveSubject(captor.capture());
+        assertThat(captor.getValue().getLabel()).isEqualTo("Français");
+    }
+
+    @Test
+    void assignFrancais_matiereDejaDansLeCatalogue_jamaisRecreeeNiDupliquee() {
+        Classe classe = Classe.builder().id(9L).tenantId(10L).grade(Grade.SEPTIEME).build();
+        when(classeRepository.findById(9L)).thenReturn(Optional.of(classe));
+        when(referentielRepository.findSubjectsByTenantId(10L)).thenReturn(java.util.List.of(
+                Matiere.builder().id(400L).tenantId(10L).label("Français (Dictée - Questions)").coefficient(java.math.BigDecimal.valueOf(2)).build(),
+                Matiere.builder().id(401L).tenantId(10L).label("Français (Rédaction)").coefficient(java.math.BigDecimal.ONE).build()));
+        when(classeRepository.findSubjectsByClassId(9L)).thenReturn(java.util.List.of());
+        when(classeRepository.saveClassSubject(any())).thenAnswer(i -> i.getArgument(0));
+
+        var result = service.assignFrancais(9L, 5L, null, null);
+
+        assertThat(result).extracting(ClasseMatiere::getSubjectId).containsExactlyInAnyOrder(400L, 401L);
+        verify(referentielRepository, never()).saveSubject(any());
     }
 }

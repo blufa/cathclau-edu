@@ -111,6 +111,41 @@ public class ClasseService implements GererClasseUseCase {
     }
 
     @Override
+    public List<ClasseMatiere> assignFrancais(Long classId, Long teacherId, String code, Boolean specialty) {
+        Classe classe = classeRepository.findById(classId)
+                .orElseThrow(() -> new ResourceNotFoundException("Classe", classId));
+        List<gn.lacaeducation.academics.domain.referentiel.MatiereModele> modeles =
+                gn.lacaeducation.academics.domain.referentiel.CatalogueMepua.pourClasse(classe.getGrade(), classe.getSerie())
+                        .stream().filter(ClasseService::isFrancais).toList();
+        if (modeles.isEmpty()) {
+            // Dégradation gracieuse (cycle sans catalogue MEPUA officiel, ex. Supérieur, ou classe
+            // sans grade renseigné) : une seule matière "Français" générique, coefficient par défaut.
+            modeles = List.of(new gn.lacaeducation.academics.domain.referentiel.MatiereModele(
+                    "FRAN", "Français", java.math.BigDecimal.ONE));
+        }
+        List<Matiere> existantes = referentielRepository.findSubjectsByTenantId(classe.getTenantId());
+        List<ClasseMatiere> result = new java.util.ArrayList<>();
+        for (gn.lacaeducation.academics.domain.referentiel.MatiereModele modele : modeles) {
+            Matiere matiere = existantes.stream()
+                    .filter(m -> m.getLabel().equalsIgnoreCase(modele.libelle()))
+                    .findFirst()
+                    .orElseGet(() -> referentielRepository.saveSubject(
+                            Matiere.builder().tenantId(classe.getTenantId()).label(modele.libelle())
+                                    .coefficient(modele.coefficient())
+                                    .cycle(classe.getGrade() != null ? classe.getGrade().mepuaCycle() : null)
+                                    .build()));
+            result.add(assignSubject(classId, matiere.getId(), teacherId, modele.coefficient(), code, specialty));
+        }
+        return result;
+    }
+
+    private static boolean isFrancais(gn.lacaeducation.academics.domain.referentiel.MatiereModele m) {
+        String normalized = Normalizer.normalize(m.libelle(), Normalizer.Form.NFD)
+                .replaceAll("\\p{M}", "").toLowerCase();
+        return normalized.startsWith("francais");
+    }
+
+    @Override
     @Transactional(readOnly = true)
     public List<ClasseMatiere> findTeacherCodesForSubject(Long subjectId) {
         return classeRepository.findSubjectsBySubjectId(subjectId);
