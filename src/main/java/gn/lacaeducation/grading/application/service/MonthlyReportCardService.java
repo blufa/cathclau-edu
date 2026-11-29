@@ -109,15 +109,34 @@ public class MonthlyReportCardService {
 
         for (Map.Entry<Long, List<Assessment>> entry : bySubject.entrySet()) {
             Long subjectId = entry.getKey();
-            List<BigDecimal> values = entry.getValue().stream()
+            List<Assessment> assessmentsForSubject = entry.getValue();
+            List<BigDecimal> values = assessmentsForSubject.stream()
                     .flatMap(a -> gradeRepository.findByAssessmentId(a.getId()).stream())
                     .filter(g -> studentId.equals(g.getStudentId()) && g.getValue() != null)
                     .map(Grade::getValue)
                     .toList();
-            if (values.isEmpty()) continue;
 
-            BigDecimal coef = cycleGroup == CycleGroup.PRIMAIRE ? BigDecimal.ONE : subjectCoeffMap.getOrDefault(subjectId, BigDecimal.ONE);
-            BigDecimal avg = SubjectSemesterAverage.computeMonthly(cycleGroup, coef, values);
+            // Coefficient de L'ÉVALUATION elle-même (saisi par le professeur à sa création, voir
+            // AssessmentForm), jamais celui du référentiel/catalogue de classe : ce dernier peut être
+            // erroné ou hérité d'un autre cycle (§retour utilisateur réel : "la somme des coefficients
+            // est 16 alors que ça doit être 12, il a pris les coefficients du lycée" pour une classe
+            // réellement au collège) — l'évaluation reste la seule source fiable du coefficient
+            // réellement appliqué ce mois-ci. Repli sur le référentiel de classe seulement si
+            // l'évaluation n'en porte vraiment aucun (ne devrait pas arriver, colonne NOT NULL).
+            BigDecimal coef = cycleGroup == CycleGroup.PRIMAIRE ? BigDecimal.ONE
+                    : assessmentsForSubject.stream().map(Assessment::getCoefficient)
+                            .filter(java.util.Objects::nonNull).findFirst()
+                            .orElseGet(() -> subjectCoeffMap.getOrDefault(subjectId, BigDecimal.ONE));
+            // Une note pas encore saisie compte pour 0, la matière ne doit jamais disparaître de la
+            // carte (§retour censeur réel : "les élèves qui ont fait 3 évaluations sont devant par
+            // rapport à ceux qui ont fait 4" — une carte générée avant que tous les professeurs aient
+            // fini de saisir donnait un diviseur [somme des coefficients] plus petit aux élèves encore
+            // incomplètement notés, avantageant injustement leur moyenne/rang tant que la carte n'est
+            // pas régénérée). Toutes les matières ayant au moins une évaluation MENSUELLE ce mois pour
+            // la classe (voir `bySubject`, construit à partir de `monthly`, commun à tous les élèves)
+            // comptent désormais pour tout le monde, à 0 si pas encore noté.
+            BigDecimal avg = values.isEmpty() ? BigDecimal.ZERO.setScale(SCALE, RoundingMode.HALF_UP)
+                    : SubjectSemesterAverage.computeMonthly(cycleGroup, coef, values);
             if (avg == null) continue;
 
             Long teacherId = subjectTeacherMap.get(subjectId);
@@ -140,7 +159,7 @@ public class MonthlyReportCardService {
         MonthlyReportCard card = MonthlyReportCard.builder()
                 .tenantId(TenantContext.get())
                 .studentId(studentId).classId(classId).yearMonth(month)
-                .overallAverage(overall).autoAppreciation(autoAppreciation(overall))
+                .overallAverage(overall).autoAppreciation(autoAppreciation(overall, lines))
                 .generatedAt(LocalDateTime.now())
                 .build();
 
@@ -148,17 +167,37 @@ public class MonthlyReportCardService {
     }
 
     /** Appréciation automatique (§censeur, "pour que son parent puisse savoir si il doit faire des
-     * révisions") — réutilise le même barème que le bulletin officiel ({@link GradingScale#honorFor}),
-     * jamais un nouveau seuil inventé ici. */
-    private static String autoAppreciation(BigDecimal overallAverage) {
+     * révisions") — réutilise le même barème que le bulletin officiel ({@link GradingScale#honorFor})
+     * pour la phrase générale, jamais un nouveau seuil inventé ici ; complétée par les matières
+     * réellement sous la moyenne de passage (10/20) ce mois-ci, nommées — §retour utilisateur réel :
+     * "chaque fois c'est la même appréciation sur tous les bulletins... c'est toi qui dois fournir
+     * une appréciation réelle" (la phrase générale seule, identique pour toute une tranche de moyenne,
+     * ne dit rien de spécifique à CET élève). Les plus faibles d'abord, au maximum 3 citées (au-delà,
+     * la liste devient contre-productive à lire pour un parent).
+     */
+    private String autoAppreciation(BigDecimal overallAverage, List<MonthlyReportCardLine> lines) {
         if (overallAverage == null) return null;
-        return switch (GradingScale.defaults().honorFor(overallAverage)) {
+        String base = switch (GradingScale.defaults().honorFor(overallAverage)) {
             case "Très Bien" -> "Excellent travail ce mois-ci — continuez ainsi.";
             case "Bien" -> "Bon travail, résultats satisfaisants.";
             case "Assez Bien" -> "Résultats corrects ; des efforts supplémentaires sont encouragés.";
             case "Passable" -> "Résultats justes ; des révisions sont recommandées.";
             default -> "Résultats insuffisants ; des révisions sont nécessaires.";
         };
+
+        List<MonthlyReportCardLine> weak = (lines == null ? List.<MonthlyReportCardLine>of() : lines).stream()
+                .filter(l -> l.getSubjectAverage() != null && l.getCoefficient() != null && l.getCoefficient().signum() > 0)
+                .filter(l -> l.getSubjectAverage().divide(l.getCoefficient(), SCALE, RoundingMode.HALF_UP).compareTo(BigDecimal.TEN) < 0)
+                .sorted(java.util.Comparator.comparing(l -> l.getSubjectAverage().divide(l.getCoefficient(), SCALE, RoundingMode.HALF_UP)))
+                .toList();
+        if (weak.isEmpty()) return base;
+
+        Map<Long, String> labels = academicsDataProvider.subjectLabels(
+                weak.stream().map(MonthlyReportCardLine::getSubjectId).collect(java.util.stream.Collectors.toSet()));
+        String names = weak.stream().limit(3)
+                .map(l -> labels.getOrDefault(l.getSubjectId(), "Matière #" + l.getSubjectId()))
+                .collect(java.util.stream.Collectors.joining(", "));
+        return base + " Doit s'améliorer en priorité en " + names + ".";
     }
 
     /** Classement du mois, parmi les élèves de la classe ayant un bulletin mensuel ce mois-ci —
@@ -258,7 +297,7 @@ public class MonthlyReportCardService {
                 card.getTenantId(), studentName, student != null ? student.studentNumber() : null,
                 className, monthLabel(card.getYearMonth()), card.getOverallAverage(),
                 card.getRank(), card.getClassSize(), pdfLines,
-                card.getAutoAppreciation(), card.getComment());
+                card.getAutoAppreciation(), card.getComment(), student != null ? student.photo() : null);
 
         return pdfGenerator.generate(doc);
     }
@@ -268,12 +307,16 @@ public class MonthlyReportCardService {
         return MONTHS_FR[ym.getMonthValue() - 1] + " " + ym.getYear();
     }
 
-    /** Centralisateur de classe pour un mois (§censeur) : une mise en forme "classe entière" des
-     * bulletins mensuels déjà générés ({@link #generateForClass}) — aucun nouveau calcul de moyenne
-     * ni de rang, juste une lecture des {@link MonthlyReportCard}/{@link MonthlyReportCardLine}
-     * existants, triés par rang (déjà posé par {@link #updateRanks}). */
-    @Transactional(readOnly = true)
+    /** Centralisateur de classe pour un mois (§censeur) : (ré)génère d'abord les bulletins
+     * individuels de la classe pour ce mois ({@link #generateForClass}) à partir des notes
+     * actuellement saisies, puis met en forme le résultat "classe entière" — §retour utilisateur :
+     * "dès que les notes sont saisies, le centralisateur doit commencer à faire le calcul, même
+     * avant de générer les bulletins" — l'utilisateur ne doit plus avoir à cliquer sur "Générer pour
+     * la classe" séparément avant d'ouvrir le centralisateur ; les bulletins individuels restent un
+     * sous-produit de ce même calcul, pas un préalable manuel. */
+    @Transactional
     public byte[] classCentralizerPdf(Long classId, YearMonth month) {
+        generateForClass(classId, month);
         List<MonthlyReportCard> cards = monthlyReportCardRepository.findByClassIdAndYearMonth(classId, month);
 
         // Les notes de chaque carte sont chargées une seule fois ici — réutilisées à la fois pour
@@ -338,6 +381,7 @@ public class MonthlyReportCardService {
         // subjectAverage est déjà pondérée par le coefficient en interne (voir generateForStudent),
         // jamais affichée telle quelle sous peine de montrer une note "gonflée" par le coefficient.
         Map<Long, BigDecimal> averageBySubject = new java.util.LinkedHashMap<>();
+        BigDecimal totalPoints = BigDecimal.ZERO;
         for (MonthlyReportCardLine line : lines != null ? lines : List.<MonthlyReportCardLine>of()) {
             if (line.getSubjectAverage() == null) continue;
             BigDecimal coef = line.getCoefficient();
@@ -345,10 +389,13 @@ public class MonthlyReportCardService {
                     ? line.getSubjectAverage()
                     : line.getSubjectAverage().divide(coef, 2, java.math.RoundingMode.HALF_UP);
             averageBySubject.put(line.getSubjectId(), normalized);
+            // subjectAverage est déjà pondérée par le coefficient (voir generateForStudent) — somme
+            // directement, jamais la valeur normalisée ci-dessus.
+            totalPoints = totalPoints.add(line.getSubjectAverage());
         }
 
         return new MonthlyStudentBlock(card.getStudentId(), student != null ? student.studentNumber() : null,
-                fullName, levelLabel, averageBySubject, card.getOverallAverage(), card.getRank());
+                fullName, levelLabel, averageBySubject, totalPoints, card.getOverallAverage(), card.getRank());
     }
 
     private static String safe(String s) { return s == null ? "" : s; }
