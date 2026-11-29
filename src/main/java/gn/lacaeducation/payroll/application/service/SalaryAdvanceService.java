@@ -25,6 +25,7 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Optional;
 
 /**
  * Avances sur salaire (§payroll) : octroi plafonné au salaire de référence du salarié, remboursement
@@ -84,23 +85,18 @@ public class SalaryAdvanceService implements SalaryAdvanceUseCase {
                 .grantedByUserId(c.grantedByUserId()).build());
     }
 
-    /** Salaire de référence pour le plafond : salaire connu en priorité absolue — fixe (enseignant
-     * en mode FIXE) ou de base (personnel non-enseignant) — contrairement au net de la dernière
-     * fiche de paie, jamais rongé par des déductions déjà appliquées (avantage personnel,
-     * remboursement d'une avance précédente...) — §retour comptable, deux signalements réels :
-     * "il refuse l'avance" pour un enseignant en salaire fixe, PUIS à nouveau pour un autre salarié
-     * après le premier correctif (qui ne couvrait que le cas enseignant/FIXE) — la même logique de
-     * priorité s'applique à N'IMPORTE QUEL salarié ayant un salaire de référence connu, enseignant
-     * ou non. À défaut (enseignant à l'heure, ou salaire de base non connu) : net de la dernière
-     * fiche de paie générée, puis estimation théorique de l'emploi du temps (enseignant à l'heure
-     * uniquement) ; {@code null} si aucune référence n'est trouvable. */
+    /** Salaire de référence pour le plafond : salaire connu en priorité absolue — fixe ou estimation
+     * théorique de l'emploi du temps pour UN ENSEIGNANT (primaire ou secondaire, peu importe le mode
+     * de paie), salaire de base pour le personnel non-enseignant — contrairement au net de la
+     * dernière fiche de paie, jamais rongé par des déductions déjà appliquées (avantage personnel,
+     * remboursement d'une avance précédente...). §retour comptable, plusieurs signalements successifs
+     * sur des salariés différents après chaque correctif partiel — couvre désormais N'IMPORTE QUEL
+     * salarié (enseignant primaire/secondaire, fixe/horaire, ou personnel), jamais un seul cas
+     * particulier. À défaut (aucun salaire connu calculable) : net de la dernière fiche de paie
+     * générée ; {@code null} si aucune référence n'est trouvable. */
     private BigDecimal referenceSalary(Long tenantId, Long teacherId, EmployeeType type) {
         BigDecimal known = type == EmployeeType.TEACHER
-                ? compRepo.findByTeacherId(teacherId)
-                        .filter(c -> c.getPayMode() == PayMode.FIXED)
-                        .map(gn.lacaeducation.payroll.domain.TeacherCompensation::getFixedSalary)
-                        .filter(v -> v != null && v.signum() > 0)
-                        .orElse(null)
+                ? teacherKnownReferenceSalary(teacherId)
                 : employeeProvider.findEmployee(teacherId)
                         .map(EmployeePublicInfoProvider.EmployeeInfo::baseSalary)
                         .filter(v -> v != null && v.signum() > 0)
@@ -115,18 +111,27 @@ public class SalaryAdvanceService implements SalaryAdvanceUseCase {
             BigDecimal net = slips.get(0).getNetSalary();
             if (net != null && net.signum() > 0) return net;
         }
-        if (type == EmployeeType.TEACHER) {
-            // Enseignant à l'heure SANS aucune fiche de paie encore générée cette période (ex. séances
-            // du cahier de textes pas encore créées par le directeur des études) : le plafond se base
-            // alors sur l'estimation théorique de l'emploi du temps (heures dues × tarif), jamais sur 0
-            // — §retour comptable urgence : "il refuse l'avance" alors que l'enseignant a bien des
-            // heures dues ce mois, juste pas encore réalisées/saisies.
-            LocalDate now = LocalDate.now();
-            BigDecimal theoretical = payrollServiceProvider.getObject()
-                    .computeTheoreticalMonthlyPay(teacherId, now.getYear(), now.getMonthValue()).grossPay();
-            return theoretical != null && theoretical.signum() > 0 ? theoretical : null;
-        }
         return null;
+    }
+
+    /** Salaire fixe (mode FIXE) ou, à défaut, estimation théorique de l'emploi du temps (heures dues
+     * × tarif, mode horaire) — toujours calculée indépendamment de toute fiche de paie déjà générée,
+     * jamais rongée par ses déductions, et peu importe le cycle (primaire ou secondaire) ; {@code
+     * null} si ni l'un ni l'autre n'est calculable (ex. aucune heure due ce mois). */
+    private BigDecimal teacherKnownReferenceSalary(Long teacherId) {
+        Optional<gn.lacaeducation.payroll.domain.TeacherCompensation> comp = compRepo.findByTeacherId(teacherId);
+        if (comp.isPresent() && comp.get().getPayMode() == PayMode.FIXED) {
+            BigDecimal fixed = comp.get().getFixedSalary();
+            if (fixed != null && fixed.signum() > 0) return fixed;
+        }
+        // Enseignant à l'heure (ou salaire fixe non renseigné) : le plafond se base sur l'estimation
+        // théorique de l'emploi du temps, jamais sur le net déjà rongé d'une fiche de paie existante
+        // — §retour comptable urgence : "il refuse l'avance" alors que l'enseignant a bien des heures
+        // dues ce mois, qu'elles soient déjà facturées (fiche de paie) ou pas encore réalisées/saisies.
+        LocalDate now = LocalDate.now();
+        BigDecimal theoretical = payrollServiceProvider.getObject()
+                .computeTheoreticalMonthlyPay(teacherId, now.getYear(), now.getMonthValue()).grossPay();
+        return theoretical != null && theoretical.signum() > 0 ? theoretical : null;
     }
 
     @Override
