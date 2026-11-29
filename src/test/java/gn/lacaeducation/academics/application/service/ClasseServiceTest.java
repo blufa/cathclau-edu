@@ -176,6 +176,31 @@ class ClasseServiceTest {
     }
 
     @Test
+    void assignFrancais_classeSansGradeMaisAvecNiveauCollege_splitQuandMeme() {
+        // §retour utilisateur : "j'ai affecté Français en 9ème année ça n'a pas créé les deux
+        // matières" — classe en nomenclature libre (grade non renseigné), mais le Niveau associé a
+        // bien un cycle Collège : doit quand même déclencher le split, pas le repli générique.
+        Classe classe = Classe.builder().id(11L).tenantId(10L).grade(null).levelId(99L).build();
+        when(classeRepository.findById(11L)).thenReturn(Optional.of(classe));
+        when(referentielRepository.findLevelById(99L)).thenReturn(Optional.of(
+                Niveau.builder().id(99L).label("Secondaire").cycle(SchoolCycle.COLLEGE).build()));
+        when(referentielRepository.findSubjectsByTenantId(10L)).thenReturn(java.util.List.of());
+        when(referentielRepository.saveSubject(any())).thenAnswer(i -> {
+            Matiere m = i.getArgument(0);
+            m.setId(m.getLabel().contains("Dictée") ? 501L : 502L);
+            return m;
+        });
+        when(classeRepository.findSubjectsByClassId(11L)).thenReturn(java.util.List.of());
+        when(classeRepository.saveClassSubject(any())).thenAnswer(i -> i.getArgument(0));
+
+        var result = service.assignFrancais(11L, 5L, null, null);
+
+        assertThat(result).hasSize(2);
+        assertThat(result).extracting(ClasseMatiere::getCoefficient)
+                .containsExactlyInAnyOrder(new java.math.BigDecimal("2"), new java.math.BigDecimal("1"));
+    }
+
+    @Test
     void assignFrancais_matiereDejaDansLeCatalogue_jamaisRecreeeNiDupliquee() {
         Classe classe = Classe.builder().id(9L).tenantId(10L).grade(Grade.SEPTIEME).build();
         when(classeRepository.findById(9L)).thenReturn(Optional.of(classe));
