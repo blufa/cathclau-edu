@@ -159,7 +159,7 @@ public class MonthlyReportCardService {
         MonthlyReportCard card = MonthlyReportCard.builder()
                 .tenantId(TenantContext.get())
                 .studentId(studentId).classId(classId).yearMonth(month)
-                .overallAverage(overall).autoAppreciation(autoAppreciation(overall))
+                .overallAverage(overall).autoAppreciation(autoAppreciation(overall, lines))
                 .generatedAt(LocalDateTime.now())
                 .build();
 
@@ -167,17 +167,37 @@ public class MonthlyReportCardService {
     }
 
     /** Appréciation automatique (§censeur, "pour que son parent puisse savoir si il doit faire des
-     * révisions") — réutilise le même barème que le bulletin officiel ({@link GradingScale#honorFor}),
-     * jamais un nouveau seuil inventé ici. */
-    private static String autoAppreciation(BigDecimal overallAverage) {
+     * révisions") — réutilise le même barème que le bulletin officiel ({@link GradingScale#honorFor})
+     * pour la phrase générale, jamais un nouveau seuil inventé ici ; complétée par les matières
+     * réellement sous la moyenne de passage (10/20) ce mois-ci, nommées — §retour utilisateur réel :
+     * "chaque fois c'est la même appréciation sur tous les bulletins... c'est toi qui dois fournir
+     * une appréciation réelle" (la phrase générale seule, identique pour toute une tranche de moyenne,
+     * ne dit rien de spécifique à CET élève). Les plus faibles d'abord, au maximum 3 citées (au-delà,
+     * la liste devient contre-productive à lire pour un parent).
+     */
+    private String autoAppreciation(BigDecimal overallAverage, List<MonthlyReportCardLine> lines) {
         if (overallAverage == null) return null;
-        return switch (GradingScale.defaults().honorFor(overallAverage)) {
+        String base = switch (GradingScale.defaults().honorFor(overallAverage)) {
             case "Très Bien" -> "Excellent travail ce mois-ci — continuez ainsi.";
             case "Bien" -> "Bon travail, résultats satisfaisants.";
             case "Assez Bien" -> "Résultats corrects ; des efforts supplémentaires sont encouragés.";
             case "Passable" -> "Résultats justes ; des révisions sont recommandées.";
             default -> "Résultats insuffisants ; des révisions sont nécessaires.";
         };
+
+        List<MonthlyReportCardLine> weak = (lines == null ? List.<MonthlyReportCardLine>of() : lines).stream()
+                .filter(l -> l.getSubjectAverage() != null && l.getCoefficient() != null && l.getCoefficient().signum() > 0)
+                .filter(l -> l.getSubjectAverage().divide(l.getCoefficient(), SCALE, RoundingMode.HALF_UP).compareTo(BigDecimal.TEN) < 0)
+                .sorted(java.util.Comparator.comparing(l -> l.getSubjectAverage().divide(l.getCoefficient(), SCALE, RoundingMode.HALF_UP)))
+                .toList();
+        if (weak.isEmpty()) return base;
+
+        Map<Long, String> labels = academicsDataProvider.subjectLabels(
+                weak.stream().map(MonthlyReportCardLine::getSubjectId).collect(java.util.stream.Collectors.toSet()));
+        String names = weak.stream().limit(3)
+                .map(l -> labels.getOrDefault(l.getSubjectId(), "Matière #" + l.getSubjectId()))
+                .collect(java.util.stream.Collectors.joining(", "));
+        return base + " Doit s'améliorer en priorité en " + names + ".";
     }
 
     /** Classement du mois, parmi les élèves de la classe ayant un bulletin mensuel ce mois-ci —

@@ -107,6 +107,32 @@ class MonthlyReportCardServiceTest {
     }
 
     @Test
+    void generateForStudent_appreciationNamesTheWeakSubjects_notJustTheGenericBand() {
+        // §retour utilisateur réel : "chaque fois c'est la même appréciation sur tous les
+        // bulletins... c'est toi qui dois fournir une appréciation réelle" — la phrase générale par
+        // tranche de moyenne doit être complétée par les matières réellement sous la moyenne (10/20).
+        Long classId = 1L, studentId = 10L, strongSubjectId = 100L, weakSubjectId = 200L;
+        Assessment strong = monthlyAssessment(1L, classId, strongSubjectId, LocalDate.of(2026, 11, 12));
+        Assessment weak = monthlyAssessment(2L, classId, weakSubjectId, LocalDate.of(2026, 11, 13));
+        when(assessmentRepository.findByClassId(classId)).thenReturn(List.of(strong, weak));
+        when(classSubjectQueryPort.findByClassId(classId)).thenReturn(List.of(
+                new ClassSubjectInfo(strongSubjectId, BigDecimal.ONE, 5L),
+                new ClassSubjectInfo(weakSubjectId, BigDecimal.ONE, 6L)));
+        when(gradeRepository.findByAssessmentId(1L))
+                .thenReturn(List.of(Grade.builder().assessmentId(1L).studentId(studentId).value(BigDecimal.valueOf(16)).build()));
+        when(gradeRepository.findByAssessmentId(2L))
+                .thenReturn(List.of(Grade.builder().assessmentId(2L).studentId(studentId).value(BigDecimal.valueOf(5)).build()));
+        when(academicsDataProvider.subjectLabels(java.util.Set.of(weakSubjectId))).thenReturn(java.util.Map.of(weakSubjectId, "Chimie"));
+        when(monthlyReportCardRepository.findByStudentIdAndClassIdAndYearMonth(studentId, classId, MONTH)).thenReturn(Optional.empty());
+        when(monthlyReportCardRepository.save(any())).thenAnswer(i -> { MonthlyReportCard c = i.getArgument(0); if (c.getId() == null) c.setId(54L); return c; });
+        when(monthlyReportCardRepository.saveLine(any())).thenAnswer(i -> i.getArgument(0));
+
+        MonthlyReportCard result = service.generateForStudent(studentId, classId, MONTH);
+
+        assertThat(result.getAutoAppreciation()).contains("Chimie");
+    }
+
+    @Test
     void generateForStudent_usesAssessmentCoefficient_notTheClassSubjectCatalogOne() {
         // §retour utilisateur réel : "la somme des coefficients est 16, alors que ça doit être 12,
         // il a pris les coefficients du lycée, dont Mathématique est égal à 4... il doit prendre et
