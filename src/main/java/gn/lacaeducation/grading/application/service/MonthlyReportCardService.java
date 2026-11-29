@@ -16,6 +16,7 @@ import gn.lacaeducation.grading.application.port.out.MonthlyReportCardPdfGenerat
 import gn.lacaeducation.grading.application.port.out.MonthlyReportCardPdfGenerator.Line;
 import gn.lacaeducation.grading.application.port.out.MonthlyReportCardPdfGenerator.MonthlyReportCardDocument;
 import gn.lacaeducation.grading.application.port.out.MonthlyReportCardRepository;
+import gn.lacaeducation.grading.application.port.out.PdfMergerPort;
 import gn.lacaeducation.grading.domain.*;
 import gn.lacaeducation.students.StudentDataProvider;
 import gn.lacaeducation.students.StudentPublicInfo;
@@ -59,6 +60,7 @@ public class MonthlyReportCardService {
     private final StudentDataProvider studentDataProvider;
     private final MonthlyReportCardPdfGenerator pdfGenerator;
     private final MonthlyClassCentralizerPdfGenerator centralizerGenerator;
+    private final PdfMergerPort pdfMerger;
 
     private static final String[] MONTHS_FR = {"Janvier", "Février", "Mars", "Avril", "Mai", "Juin",
             "Juillet", "Août", "Septembre", "Octobre", "Novembre", "Décembre"};
@@ -274,11 +276,24 @@ public class MonthlyReportCardService {
     public byte[] classCentralizerPdf(Long classId, YearMonth month) {
         List<MonthlyReportCard> cards = monthlyReportCardRepository.findByClassIdAndYearMonth(classId, month);
 
-        List<ClassSubjectInfo> subjectInfos = classSubjectQueryPort.findByClassId(classId);
-        Map<Long, String> subjectLabels = academicsDataProvider.subjectLabels(subjectInfos.stream()
-                .map(ClassSubjectInfo::subjectId).collect(Collectors.toSet()));
-        List<SubjectColumn> subjects = subjectInfos.stream()
-                .map(i -> new SubjectColumn(i.subjectId(), subjectLabels.getOrDefault(i.subjectId(), "Matière " + i.subjectId()), i.coefficient()))
+        // Les notes de chaque carte sont chargées une seule fois ici — réutilisées à la fois pour
+        // déterminer les matières/coefficients réellement utilisés (§retour utilisateur : "le
+        // centralisateur doit récupérer les matières avec leur coefficients, dans lesquelles l'élève
+        // a été évalué", jamais une relecture de la config classe/matière qui peut avoir changé ou
+        // être incomplète depuis la génération) et pour construire chaque ligne élève ci-dessous.
+        Map<Long, List<MonthlyReportCardLine>> linesByCard = cards.stream()
+                .collect(Collectors.toMap(MonthlyReportCard::getId,
+                        c -> monthlyReportCardRepository.findLines(c.getId())));
+
+        Map<Long, BigDecimal> coefBySubject = new java.util.LinkedHashMap<>();
+        for (List<MonthlyReportCardLine> lines : linesByCard.values()) {
+            for (MonthlyReportCardLine line : lines) {
+                coefBySubject.putIfAbsent(line.getSubjectId(), line.getCoefficient());
+            }
+        }
+        Map<Long, String> subjectLabels = academicsDataProvider.subjectLabels(coefBySubject.keySet());
+        List<SubjectColumn> subjects = coefBySubject.entrySet().stream()
+                .map(e -> new SubjectColumn(e.getKey(), subjectLabels.getOrDefault(e.getKey(), "Matière " + e.getKey()), e.getValue()))
                 .toList();
 
         String levelLabel = academicsDataProvider.findClass(classId).map(c -> c.levelLabel()).orElse(null);
@@ -288,7 +303,7 @@ public class MonthlyReportCardService {
 
         List<MonthlyStudentBlock> rows = cards.stream()
                 .sorted(java.util.Comparator.comparing((MonthlyReportCard c) -> c.getRank() == null ? Integer.MAX_VALUE : c.getRank()))
-                .map(card -> toMonthlyStudentBlock(card, levelLabel))
+                .map(card -> toMonthlyStudentBlock(card, levelLabel, linesByCard.get(card.getId())))
                 .toList();
 
         Long tenantId = cards.stream().map(MonthlyReportCard::getTenantId)
@@ -299,14 +314,37 @@ public class MonthlyReportCardService {
                 tenantId, className, levelLabel, schoolYear, monthLabel(month), subjects, rows));
     }
 
-    private MonthlyStudentBlock toMonthlyStudentBlock(MonthlyReportCard card, String levelLabel) {
+    /** "Planche" de bulletins mensuels (§retour utilisateur : "donner la possibilité d'imprimer les
+     * bulletins mensuels... aussi en planche") : tous les bulletins déjà générés d'une classe pour un
+     * mois, concaténés en un seul PDF (triés par rang, comme le centralisateur) pour une impression
+     * groupée en une fois au lieu d'un téléchargement par élève. Réutilise {@link #pdfBytes} tel quel
+     * pour chaque élève — même rendu que le bulletin individuel, jamais un second gabarit à part. */
+    @Transactional(readOnly = true)
+    public byte[] classBulletinsBulkPdf(Long classId, YearMonth month) {
+        List<byte[]> pdfs = monthlyReportCardRepository.findByClassIdAndYearMonth(classId, month).stream()
+                .sorted(java.util.Comparator.comparing((MonthlyReportCard c) -> c.getRank() == null ? Integer.MAX_VALUE : c.getRank()))
+                .map(c -> pdfBytes(c.getId()))
+                .toList();
+        return pdfMerger.merge(pdfs);
+    }
+
+    private MonthlyStudentBlock toMonthlyStudentBlock(MonthlyReportCard card, String levelLabel, List<MonthlyReportCardLine> lines) {
         StudentPublicInfo student = studentDataProvider.findStudent(card.getStudentId()).orElse(null);
         String fullName = student == null ? "Élève #" + card.getStudentId()
                 : (safeUpper(student.lastName()) + " " + safe(student.firstName())).trim();
 
+        // La moyenne affichée par matière est la note normalisée sur /20 (moyenne ÷ coefficient) —
+        // même calcul que le bulletin individuel (OpenPdfMonthlyReportCardGenerator#normalized) :
+        // subjectAverage est déjà pondérée par le coefficient en interne (voir generateForStudent),
+        // jamais affichée telle quelle sous peine de montrer une note "gonflée" par le coefficient.
         Map<Long, BigDecimal> averageBySubject = new java.util.LinkedHashMap<>();
-        for (MonthlyReportCardLine line : monthlyReportCardRepository.findLines(card.getId())) {
-            if (line.getSubjectAverage() != null) averageBySubject.put(line.getSubjectId(), line.getSubjectAverage());
+        for (MonthlyReportCardLine line : lines != null ? lines : List.<MonthlyReportCardLine>of()) {
+            if (line.getSubjectAverage() == null) continue;
+            BigDecimal coef = line.getCoefficient();
+            BigDecimal normalized = coef == null || coef.signum() <= 0
+                    ? line.getSubjectAverage()
+                    : line.getSubjectAverage().divide(coef, 2, java.math.RoundingMode.HALF_UP);
+            averageBySubject.put(line.getSubjectId(), normalized);
         }
 
         return new MonthlyStudentBlock(card.getStudentId(), student != null ? student.studentNumber() : null,

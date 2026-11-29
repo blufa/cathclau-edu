@@ -111,6 +111,56 @@ public class ClasseService implements GererClasseUseCase {
     }
 
     @Override
+    public List<ClasseMatiere> assignFrancais(Long classId, Long teacherId, String code, Boolean specialty) {
+        Classe classe = classeRepository.findById(classId)
+                .orElseThrow(() -> new ResourceNotFoundException("Classe", classId));
+        // Cycle : le grade précis (ex. SEPTIEME) en priorité, sinon le cycle du Niveau de la classe —
+        // beaucoup de classes en nomenclature libre (ex. "9ème A") n'ont pas de grade MEPUA précis
+        // renseigné mais ont bien un Niveau avec son cycle (§retour utilisateur : "j'ai affecté
+        // Français en 9ème année ça n'a pas créé les deux matières"). Jamais null par excès de
+        // prudence : sans cycle résolu du tout, repli générique ci-dessous.
+        gn.lacaeducation.academics.domain.valueobject.SchoolCycle cycleClasse = classe.getGrade() != null
+                ? classe.getGrade().mepuaCycle()
+                : classe.getLevelId() != null
+                        ? referentielRepository.findLevelById(classe.getLevelId()).map(Niveau::getCycle).orElse(null)
+                        : null;
+        List<gn.lacaeducation.academics.domain.referentiel.MatiereModele> modeles = cycleClasse == null ? List.of()
+                : gn.lacaeducation.academics.domain.referentiel.CatalogueMepua.pour(cycleClasse, classe.getSerie())
+                        .stream().filter(ClasseService::isFrancais).toList();
+        if (modeles.isEmpty()) {
+            // Dégradation gracieuse (cycle sans catalogue MEPUA officiel, ex. Supérieur, ou classe
+            // sans grade ni niveau renseigné) : une seule matière "Français" générique, coefficient
+            // par défaut.
+            modeles = List.of(new gn.lacaeducation.academics.domain.referentiel.MatiereModele(
+                    "FRAN", "Français", java.math.BigDecimal.ONE));
+        }
+        // Recherche par (libellé, cycle) — jamais le libellé seul (même matière, coefficient
+        // différent selon le cycle, voir ReferentielAcademicsService#importerMatieresMepua) : sinon
+        // "Français (Dictée - Questions)" importée pour le Primaire (coef 1) serait réutilisée à tort
+        // pour une classe de Collège (qui en attend une à coef 2).
+        List<Matiere> existantes = referentielRepository.findSubjectsByTenantId(classe.getTenantId());
+        List<ClasseMatiere> result = new java.util.ArrayList<>();
+        for (gn.lacaeducation.academics.domain.referentiel.MatiereModele modele : modeles) {
+            Matiere matiere = existantes.stream()
+                    .filter(m -> m.getLabel().equalsIgnoreCase(modele.libelle()) && Objects.equals(m.getCycle(), cycleClasse))
+                    .findFirst()
+                    .orElseGet(() -> referentielRepository.saveSubject(
+                            Matiere.builder().tenantId(classe.getTenantId()).label(modele.libelle())
+                                    .coefficient(modele.coefficient())
+                                    .cycle(cycleClasse)
+                                    .build()));
+            result.add(assignSubject(classId, matiere.getId(), teacherId, modele.coefficient(), code, specialty));
+        }
+        return result;
+    }
+
+    private static boolean isFrancais(gn.lacaeducation.academics.domain.referentiel.MatiereModele m) {
+        String normalized = Normalizer.normalize(m.libelle(), Normalizer.Form.NFD)
+                .replaceAll("\\p{M}", "").toLowerCase();
+        return normalized.startsWith("francais");
+    }
+
+    @Override
     @Transactional(readOnly = true)
     public List<ClasseMatiere> findTeacherCodesForSubject(Long subjectId) {
         return classeRepository.findSubjectsBySubjectId(subjectId);

@@ -84,10 +84,22 @@ public class SalaryAdvanceService implements SalaryAdvanceUseCase {
                 .grantedByUserId(c.grantedByUserId()).build());
     }
 
-    /** Salaire de référence pour le plafond : net de la dernière fiche de paie générée pour ce salarié
-     * (fiable quel que soit le mode de paie) ; à défaut, salaire de base (personnel) ou salaire fixe
-     * (enseignant en mode FIXE) ; {@code null} si aucune référence n'est trouvable. */
+    /** Salaire de référence pour le plafond : salaire fixe connu (enseignant en mode FIXE) en
+     * priorité absolue — contrairement au net de la dernière fiche de paie, il n'est jamais rongé
+     * par des déductions déjà appliquées (avantage personnel, remboursement d'une avance
+     * précédente...) — §retour comptable : "il refuse l'avance" pour un salarié déjà lourdement
+     * prélevé le mois passé, alors que son vrai salaire de référence n'a pas changé. À défaut : net
+     * de la dernière fiche de paie générée, puis salaire de base (personnel) ou estimation théorique
+     * de l'emploi du temps (enseignant à l'heure) ; {@code null} si aucune référence n'est trouvable. */
     private BigDecimal referenceSalary(Long tenantId, Long teacherId, EmployeeType type) {
+        if (type == EmployeeType.TEACHER) {
+            BigDecimal fixed = compRepo.findByTeacherId(teacherId)
+                    .filter(c -> c.getPayMode() == PayMode.FIXED)
+                    .map(gn.lacaeducation.payroll.domain.TeacherCompensation::getFixedSalary)
+                    .filter(v -> v != null && v.signum() > 0)
+                    .orElse(null);
+            if (fixed != null) return fixed;
+        }
         List<Payslip> slips = payslipRepo.findByTenantIdAndTeacherId(tenantId, teacherId).stream()
                 .filter(p -> p.getEmployeeType() == type)
                 .sorted(Comparator.comparing(Payslip::getCreatedAt, Comparator.nullsFirst(Comparator.naturalOrder())).reversed())
@@ -97,12 +109,6 @@ public class SalaryAdvanceService implements SalaryAdvanceUseCase {
             if (net != null && net.signum() > 0) return net;
         }
         if (type == EmployeeType.TEACHER) {
-            BigDecimal fixed = compRepo.findByTeacherId(teacherId)
-                    .filter(c -> c.getPayMode() == PayMode.FIXED)
-                    .map(gn.lacaeducation.payroll.domain.TeacherCompensation::getFixedSalary)
-                    .filter(v -> v != null && v.signum() > 0)
-                    .orElse(null);
-            if (fixed != null) return fixed;
             // Enseignant à l'heure SANS aucune fiche de paie encore générée cette période (ex. séances
             // du cahier de textes pas encore créées par le directeur des études) : le plafond se base
             // alors sur l'estimation théorique de l'emploi du temps (heures dues × tarif), jamais sur 0

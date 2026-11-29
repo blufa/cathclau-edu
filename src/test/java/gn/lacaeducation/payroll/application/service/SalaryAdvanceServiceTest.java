@@ -91,7 +91,6 @@ class SalaryAdvanceServiceTest {
     @Test
     void grant_noPayslip_fallsBackToFixedTeacherCompensation() {
         when(repo.findByTenantIdAndTeacherIdAndEmployeeType(1L, 9L, EmployeeType.TEACHER)).thenReturn(List.of());
-        when(payslipRepo.findByTenantIdAndTeacherId(1L, 9L)).thenReturn(List.of());
         when(compRepo.findByTeacherId(9L)).thenReturn(Optional.of(
                 TeacherCompensation.builder().teacherId(9L).payMode(PayMode.FIXED).fixedSalary(new BigDecimal("300000")).build()));
         when(repo.save(any())).thenAnswer(i -> i.getArgument(0));
@@ -100,6 +99,24 @@ class SalaryAdvanceServiceTest {
                 new BigDecimal("250000"), null, null));
 
         assertThat(a.getRemainingBalance()).isEqualByComparingTo("250000");
+    }
+
+    @Test
+    void grant_fixedCompensationKnown_usesItOverLastPayslipNetReducedByDeductions() {
+        // §retour comptable urgence : "il ne pouvait pas ajouter l'avance" pour une enseignante dont
+        // le net de la dernière fiche (256 000, après une forte retenue d'avantage personnel et le
+        // remboursement intégral d'une avance précédente) est bien inférieur à son vrai salaire fixe
+        // (1 200 000) — le plafond doit rester basé sur le salaire fixe, jamais sur ce net rongé.
+        when(repo.findByTenantIdAndTeacherIdAndEmployeeType(1L, 9L, EmployeeType.TEACHER)).thenReturn(List.of());
+        when(compRepo.findByTeacherId(9L)).thenReturn(Optional.of(
+                TeacherCompensation.builder().teacherId(9L).payMode(PayMode.FIXED).fixedSalary(new BigDecimal("1200000")).build()));
+        when(repo.save(any())).thenAnswer(i -> i.getArgument(0));
+
+        SalaryAdvance a = service.grant(new GrantCommand(1L, EmployeeType.TEACHER, 9L, "Marie Daniel Théa",
+                new BigDecimal("500000"), "Urgence", null));
+
+        assertThat(a.getRemainingBalance()).isEqualByComparingTo("500000");
+        verify(payslipRepo, never()).findByTenantIdAndTeacherId(any(), any());
     }
 
     @Test

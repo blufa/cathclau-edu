@@ -72,7 +72,7 @@ public final class CatalogueMepua {
      * + Rédaction, deux matières notées séparément pour le même cours), Histoire, Géographie, ECM,
      * EPS, Anglais. */
     public static final List<MatiereModele> COLLEGE = List.of(
-            new MatiereModele("REDAC", "Français (Rédaction)", c(2)),
+            new MatiereModele("REDAC", "Français (Rédaction)", c(1)),
             new MatiereModele("DICT_Q", "Français (Dictée - Questions)", c(2)),
             new MatiereModele("MATH", "Mathématiques", c(4)),
             new MatiereModele("PHYS", "Physique", c(1)),

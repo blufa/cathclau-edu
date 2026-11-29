@@ -55,9 +55,10 @@ class ReferentielAcademicsServiceTest {
     }
 
     @Test
-    void importerMatieresMepua_skipsSubjectsAlreadyPresent() {
+    void importerMatieresMepua_skipsSubjectsAlreadyPresentForTheSameCycle() {
         when(referentielRepository.findSubjectsByTenantId(10L)).thenReturn(
-                List.of(Matiere.builder().id(1L).tenantId(10L).label("Mathématiques").coefficient(BigDecimal.ONE).build())
+                List.of(Matiere.builder().id(1L).tenantId(10L).label("Mathématiques")
+                        .coefficient(BigDecimal.ONE).cycle(SchoolCycle.COLLEGE).build())
         );
         when(referentielRepository.saveSubject(any())).thenAnswer(i -> i.getArgument(0));
 
@@ -65,6 +66,24 @@ class ReferentielAcademicsServiceTest {
 
         assertThat(created).extracting(Matiere::getLabel).doesNotContain("Mathématiques");
         assertThat(created).hasSize(10); // 11 matières du catalogue Collège (Physique/Chimie séparées) - 1 déjà existante
+    }
+
+    @Test
+    void importerMatieresMepua_sameLabelDifferentCycle_jamaisIgnoree() {
+        // §retour utilisateur : "il faut catégoriser les matières par cycles, parce qu'elles n'ont
+        // pas le même coef" — "Mathématiques" déjà présente au Collège (coef 4) ne doit jamais
+        // bloquer son import pour le Lycée Littéraire (coef 1 officiel), coefficient différent.
+        when(referentielRepository.findSubjectsByTenantId(10L)).thenReturn(
+                List.of(Matiere.builder().id(1L).tenantId(10L).label("Mathématiques")
+                        .coefficient(BigDecimal.valueOf(4)).cycle(SchoolCycle.COLLEGE).build())
+        );
+        when(referentielRepository.saveSubject(any())).thenAnswer(i -> i.getArgument(0));
+
+        List<Matiere> created = service.importerMatieresMepua(10L, SchoolCycle.LYCEE, "LITTERAIRE");
+
+        Matiere maths = created.stream().filter(m -> m.getLabel().equals("Mathématiques")).findFirst().orElseThrow();
+        assertThat(maths.getCoefficient()).isEqualByComparingTo("1");
+        assertThat(maths.getCycle()).isEqualTo(SchoolCycle.LYCEE);
     }
 
     @Test
