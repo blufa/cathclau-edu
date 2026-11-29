@@ -107,6 +107,39 @@ class MonthlyReportCardServiceTest {
     }
 
     @Test
+    void generateForStudent_subjectAssessedButNotYetGraded_countsAsZeroInsteadOfBeingOmitted() {
+        // §retour censeur réel : "les élèves qui ont fait 3 évaluations sont devant par rapport à
+        // ceux qui ont fait 4, ce qui n'est pas normal" — une matière avec une évaluation mensuelle
+        // créée mais pas encore notée ne doit jamais disparaître de la carte d'un élève (diviseur
+        // artificiellement réduit, moyenne faussement avantagée) : elle compte 0 jusqu'à saisie.
+        Long classId = 1L, studentId = 10L, gradedSubjectId = 100L, ungradedSubjectId = 200L;
+        Assessment graded = monthlyAssessment(1L, classId, gradedSubjectId, LocalDate.of(2026, 11, 12));
+        Assessment ungraded = monthlyAssessment(2L, classId, ungradedSubjectId, LocalDate.of(2026, 11, 13));
+        when(assessmentRepository.findByClassId(classId)).thenReturn(List.of(graded, ungraded));
+        when(classSubjectQueryPort.findByClassId(classId)).thenReturn(List.of(
+                new ClassSubjectInfo(gradedSubjectId, BigDecimal.valueOf(2), 5L),
+                new ClassSubjectInfo(ungradedSubjectId, BigDecimal.ONE, 6L)));
+        when(gradeRepository.findByAssessmentId(1L))
+                .thenReturn(List.of(Grade.builder().assessmentId(1L).studentId(studentId).value(BigDecimal.TEN).build()));
+        when(gradeRepository.findByAssessmentId(2L)).thenReturn(List.of());
+        when(monthlyReportCardRepository.findByStudentIdAndClassIdAndYearMonth(studentId, classId, MONTH)).thenReturn(Optional.empty());
+        when(monthlyReportCardRepository.save(any())).thenAnswer(i -> { MonthlyReportCard c = i.getArgument(0); if (c.getId() == null) c.setId(52L); return c; });
+        when(monthlyReportCardRepository.saveLine(any())).thenAnswer(i -> i.getArgument(0));
+
+        MonthlyReportCard result = service.generateForStudent(studentId, classId, MONTH);
+
+        // 2 × 10 = 20.00 (matière notée) + 0.00 (pas encore notée) = 20.00 / (2 + 1) = 6.67
+        assertThat(result.getOverallAverage()).isEqualByComparingTo("6.67");
+
+        ArgumentCaptor<MonthlyReportCardLine> lineCaptor = ArgumentCaptor.forClass(MonthlyReportCardLine.class);
+        verify(monthlyReportCardRepository, times(2)).saveLine(lineCaptor.capture());
+        MonthlyReportCardLine ungradedLine = lineCaptor.getAllValues().stream()
+                .filter(l -> l.getSubjectId().equals(ungradedSubjectId)).findFirst().orElseThrow();
+        assertThat(ungradedLine.getSubjectAverage()).isEqualByComparingTo("0.00");
+        assertThat(ungradedLine.getCoefficient()).isEqualByComparingTo("1");
+    }
+
+    @Test
     void regenerating_preservesExistingManualComment() {
         Long classId = 1L, studentId = 10L, subjectId = 100L;
         Assessment a = monthlyAssessment(1L, classId, subjectId, LocalDate.of(2026, 11, 12));

@@ -114,10 +114,18 @@ public class MonthlyReportCardService {
                     .filter(g -> studentId.equals(g.getStudentId()) && g.getValue() != null)
                     .map(Grade::getValue)
                     .toList();
-            if (values.isEmpty()) continue;
 
             BigDecimal coef = cycleGroup == CycleGroup.PRIMAIRE ? BigDecimal.ONE : subjectCoeffMap.getOrDefault(subjectId, BigDecimal.ONE);
-            BigDecimal avg = SubjectSemesterAverage.computeMonthly(cycleGroup, coef, values);
+            // Une note pas encore saisie compte pour 0, la matière ne doit jamais disparaître de la
+            // carte (§retour censeur réel : "les élèves qui ont fait 3 évaluations sont devant par
+            // rapport à ceux qui ont fait 4" — une carte générée avant que tous les professeurs aient
+            // fini de saisir donnait un diviseur [somme des coefficients] plus petit aux élèves encore
+            // incomplètement notés, avantageant injustement leur moyenne/rang tant que la carte n'est
+            // pas régénérée). Toutes les matières ayant au moins une évaluation MENSUELLE ce mois pour
+            // la classe (voir `bySubject`, construit à partir de `monthly`, commun à tous les élèves)
+            // comptent désormais pour tout le monde, à 0 si pas encore noté.
+            BigDecimal avg = values.isEmpty() ? BigDecimal.ZERO.setScale(SCALE, RoundingMode.HALF_UP)
+                    : SubjectSemesterAverage.computeMonthly(cycleGroup, coef, values);
             if (avg == null) continue;
 
             Long teacherId = subjectTeacherMap.get(subjectId);
@@ -258,7 +266,7 @@ public class MonthlyReportCardService {
                 card.getTenantId(), studentName, student != null ? student.studentNumber() : null,
                 className, monthLabel(card.getYearMonth()), card.getOverallAverage(),
                 card.getRank(), card.getClassSize(), pdfLines,
-                card.getAutoAppreciation(), card.getComment());
+                card.getAutoAppreciation(), card.getComment(), student != null ? student.photo() : null);
 
         return pdfGenerator.generate(doc);
     }
