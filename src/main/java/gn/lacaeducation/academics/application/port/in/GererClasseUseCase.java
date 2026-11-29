@@ -16,6 +16,15 @@ public interface GererClasseUseCase {
      * la création) ; sinon impose explicitement la valeur (ex. décocher « matière de spécialité »). */
     ClasseMatiere assignSubject(Long classId, Long subjectId, Long teacherId, java.math.BigDecimal coefficient,
                                 String code, Boolean specialty);
+    /** Affecte "Français" à une classe en un seul geste (§retour utilisateur) : au collège (et au
+     * primaire), crée/affecte automatiquement les deux matières officielles "Dictée et Questions" et
+     * "Rédaction" (coefficients du catalogue MEPUA, {@link gn.lacaeducation.academics.domain.referentiel.CatalogueMepua})
+     * au lieu d'une seule "Français" générique — au lycée, une seule matière "Français", coefficient
+     * officiel selon la série (Littéraire/Scientifique). Les matières manquantes du catalogue du
+     * tenant sont créées à la volée si besoin (comme l'import MEPUA). Dégrade gracieusement vers une
+     * "Français" générique (coefficient 1) si le cycle/grade de la classe n'a pas de catalogue
+     * officiel (ex. Supérieur, classe sans grade renseigné). */
+    List<ClasseMatiere> assignFrancais(Long classId, Long teacherId, String code, Boolean specialty);
     void removeSubject(Long classSubjectId);
     List<ClasseMatiere> findSubjects(Long classId);
     /** Affectations existantes d'une matière (tenant-wide) — pour lister les codes enseignants déjà

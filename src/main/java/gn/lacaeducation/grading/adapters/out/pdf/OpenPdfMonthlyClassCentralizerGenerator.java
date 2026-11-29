@@ -149,18 +149,20 @@ class OpenPdfMonthlyClassCentralizerGenerator implements MonthlyClassCentralizer
 
         PdfPTable t = new PdfPTable(widths);
         t.setWidthPercentage(100);
-        t.setHeaderRows(2);
+        // Trois lignes d'en-tête (§retour utilisateur : "abréger le nom des matières sur une seule
+        // ligne, après une ligne en dessous pour les coefficients") : nom abrégé de la matière, puis
+        // son coefficient sur sa propre ligne — jamais les deux combinés dans une seule cellule trop
+        // longue ("Mathématiques (coef 4)" débordait et forçait un retour à la ligne illisible).
+        t.setHeaderRows(3);
 
-        groupHeader(t, "N°", 1, 2);
-        groupHeader(t, "Matricule", 1, 2);
-        groupHeader(t, "Prénoms et Nom", 1, 2);
+        groupHeader(t, "N°", 1, 3);
+        groupHeader(t, "Matricule", 1, 3);
+        groupHeader(t, "Prénoms et Nom", 1, 3);
         groupHeader(t, "Moyenne par matière*", subjects.size(), 1);
-        groupHeader(t, "Moyenne générale**", 1, 2);
-        groupHeader(t, "RANG", 1, 2);
-        for (SubjectColumn s : subjects) {
-            String coefLabel = s.coefficient() == null ? "" : " (coef " + dec(s.coefficient()) + ")";
-            subHeader(t, safe(s.subjectName()) + coefLabel);
-        }
+        groupHeader(t, "Moy.**", 1, 3);
+        groupHeader(t, "RANG", 1, 3);
+        for (SubjectColumn s : subjects) subHeader(t, abbreviateSubject(s.subjectName()));
+        for (SubjectColumn s : subjects) subHeaderCoef(t, dec(s.coefficient()));
 
         if (data.rows() == null || data.rows().isEmpty()) {
             PdfPCell empty = new PdfPCell(new Phrase("Aucun bulletin mensuel généré pour cette classe et ce mois.",
@@ -271,6 +273,40 @@ class OpenPdfMonthlyClassCentralizerGenerator implements MonthlyClassCentralizer
         cell.setBorderColor(SUBHEADER_BG);
         table.addCell(cell);
     }
+
+    /** Ligne de coefficient sous le nom de la matière (§retour utilisateur) — fond plus clair que
+     * {@link #subHeader} pour marquer visuellement que c'est une sous-ligne, pas un second en-tête. */
+    private static void subHeaderCoef(PdfPTable table, String text) {
+        PdfPCell cell = new PdfPCell(new Phrase("coef " + text, font(FontFactory.HELVETICA, 6.3f, Color.WHITE)));
+        cell.setBackgroundColor(SUBHEADER_BG);
+        cell.setHorizontalAlignment(Element.ALIGN_CENTER);
+        cell.setVerticalAlignment(Element.ALIGN_MIDDLE);
+        cell.setPadding(2.4f);
+        cell.setBorderColor(Color.WHITE);
+        table.addCell(cell);
+    }
+
+    /** Abrège un nom de matière pour tenir sur une seule ligne d'en-tête étroite (§retour
+     * utilisateur) : sigle (première lettre de chaque mot significatif) pour les noms à 3 mots ou
+     * plus (ex. "Éducation Civique et Morale" → "ECM", "Éducation Physique et Sportive" → "EPS" —
+     * une simple troncature aurait donné "Éducat." pour les deux, ambigu) ; troncature à 6 caractères
+     * sinon (ex. "Mathématiques" → "Mathé."). Le nom complet reste sur le relevé/bulletin individuel,
+     * jamais abrégé ailleurs que sur ce document dense. */
+    private static String abbreviateSubject(String subjectName) {
+        if (subjectName == null || subjectName.isBlank()) return "";
+        String base = subjectName.split("\\(")[0].trim();
+        String[] words = java.util.Arrays.stream(base.split("\\s+"))
+                .filter(w -> !w.isBlank() && !STOPWORDS.contains(w.toLowerCase(Locale.FRENCH)))
+                .toArray(String[]::new);
+        if (words.length >= 3) {
+            StringBuilder acronym = new StringBuilder();
+            for (String w : words) acronym.append(Character.toUpperCase(w.charAt(0)));
+            return acronym.toString();
+        }
+        return base.length() <= 6 ? base : base.substring(0, 6) + ".";
+    }
+
+    private static final java.util.Set<String> STOPWORDS = java.util.Set.of("et", "de", "la", "le", "des", "du");
 
     private static void identityCell(PdfPTable table, String text, Color bg, int alignment) {
         PdfPCell cell = new PdfPCell(new Phrase(text, font(FontFactory.HELVETICA_BOLD, 7.5f, DARK)));

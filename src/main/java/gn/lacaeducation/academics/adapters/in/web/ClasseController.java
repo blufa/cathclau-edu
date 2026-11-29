@@ -122,6 +122,19 @@ public class ClasseController {
         return ResponseEntity.ok(useCase.assignSubject(classId, subjectId, teacherId, coefficient, code, specialty));
     }
 
+    @Operation(summary = "Affecter \"Français\" à une classe en un seul geste : crée/affecte "
+            + "automatiquement Dictée et Questions + Rédaction au collège (coefficients officiels "
+            + "MEPUA), ou une seule matière Français au lycée (coefficient selon la série)")
+    @PostMapping("/{classId}/subjects/francais")
+    @PreAuthorize("hasAuthority('classe:manage')")
+    public List<ClasseMatiere> assignFrancais(
+            @PathVariable Long classId,
+            @RequestParam(required = false) Long teacherId,
+            @RequestParam(required = false) String code,
+            @RequestParam(required = false) Boolean specialty) {
+        return useCase.assignFrancais(classId, teacherId, code, specialty);
+    }
+
     @Operation(summary = "Lister toutes les matières affectées à une classe")
     @GetMapping("/{classId}/subjects")
     public List<ClasseMatiere> findSubjects(@PathVariable Long classId) {

@@ -95,4 +95,16 @@ public class MonthlyReportCardController {
                         "inline; filename=\"centralisateur-classe-" + classId + "-" + yearMonth + ".pdf\"")
                 .body(service.classCentralizerPdf(classId, YearMonth.parse(yearMonth)));
     }
+
+    @Operation(summary = "Planche de bulletins mensuels (PDF) : tous les bulletins déjà générés "
+            + "d'une classe pour un mois, concaténés en un seul document imprimable, triés par rang.")
+    @PreAuthorize("hasAuthority('bulletin:read')")
+    @GetMapping("/class/{classId}/month/{yearMonth}/bulletins/download")
+    public ResponseEntity<byte[]> classBulletinsBulkPdfDownload(@PathVariable Long classId, @PathVariable String yearMonth) {
+        return ResponseEntity.ok()
+                .contentType(MediaType.APPLICATION_PDF)
+                .header(HttpHeaders.CONTENT_DISPOSITION,
+                        "inline; filename=\"bulletins-classe-" + classId + "-" + yearMonth + ".pdf\"")
+                .body(service.classBulletinsBulkPdf(classId, YearMonth.parse(yearMonth)));
+    }
 }

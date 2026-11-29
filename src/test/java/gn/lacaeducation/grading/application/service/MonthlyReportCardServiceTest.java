@@ -52,6 +52,7 @@ class MonthlyReportCardServiceTest {
     @Mock StudentDataProvider studentDataProvider;
     @Mock MonthlyReportCardPdfGenerator pdfGenerator;
     @Mock MonthlyClassCentralizerPdfGenerator centralizerGenerator;
+    @Mock gn.lacaeducation.grading.application.port.out.PdfMergerPort pdfMerger;
     @InjectMocks MonthlyReportCardService service;
 
     private static final YearMonth MONTH = YearMonth.of(2026, 11);
@@ -174,8 +175,6 @@ class MonthlyReportCardServiceTest {
         // Volontairement renvoyés dans le désordre par le repository — le centralisateur doit les
         // retrier par rang, jamais faire confiance à l'ordre du repository.
         when(monthlyReportCardRepository.findByClassIdAndYearMonth(classId, MONTH)).thenReturn(List.of(second, first));
-        when(classSubjectQueryPort.findByClassId(classId))
-                .thenReturn(List.of(new ClassSubjectInfo(100L, BigDecimal.valueOf(3), 5L)));
         when(academicsDataProvider.subjectLabels(any())).thenReturn(java.util.Map.of(100L, "Mathématiques"));
         when(academicsDataProvider.findClass(classId))
                 .thenReturn(Optional.of(new ClassPublicInfo(classId, "6ème A", "Collège", "NORMALE", null, null, "COLLEGE")));
@@ -184,10 +183,16 @@ class MonthlyReportCardServiceTest {
                 new StudentPublicInfo(10L, 9L, "Awa", "Bah", null, null, "MAT-1", null, null, null, null)));
         when(studentDataProvider.findStudent(20L)).thenReturn(Optional.of(
                 new StudentPublicInfo(20L, 9L, "Moussa", "Camara", null, null, "MAT-2", null, null, null, null)));
+        // Coefficient et matières pris sur les lignes réellement générées (jamais une relecture de
+        // classSubjectQueryPort, qui peut avoir changé ou être incomplète depuis la génération) — note
+        // 15 × coef 3 = 45 stocké en interne, mais ré-affichée normalisée (÷3) dans le centralisateur,
+        // même calcul que le bulletin individuel (OpenPdfMonthlyReportCardGenerator#normalized).
         when(monthlyReportCardRepository.findLines(50L)).thenReturn(List.of(
-                MonthlyReportCardLine.builder().monthlyReportCardId(50L).subjectId(100L).subjectAverage(BigDecimal.valueOf(16)).build()));
+                MonthlyReportCardLine.builder().monthlyReportCardId(50L).subjectId(100L)
+                        .subjectAverage(BigDecimal.valueOf(45)).coefficient(BigDecimal.valueOf(3)).build()));
         when(monthlyReportCardRepository.findLines(51L)).thenReturn(List.of(
-                MonthlyReportCardLine.builder().monthlyReportCardId(51L).subjectId(100L).subjectAverage(BigDecimal.valueOf(12)).build()));
+                MonthlyReportCardLine.builder().monthlyReportCardId(51L).subjectId(100L)
+                        .subjectAverage(BigDecimal.valueOf(30)).coefficient(BigDecimal.valueOf(3)).build()));
         when(centralizerGenerator.generate(any())).thenReturn(new byte[]{1, 2, 3});
 
         byte[] pdf = service.classCentralizerPdf(classId, MONTH);
@@ -212,7 +217,7 @@ class MonthlyReportCardServiceTest {
         assertThat(data.rows().get(0).studentName()).isEqualTo("BAH Awa");
         assertThat(data.rows().get(0).overallAverage()).isEqualByComparingTo("16");
         assertThat(data.rows().get(0).rank()).isEqualTo(1);
-        assertThat(data.rows().get(0).averageBySubject().get(100L)).isEqualByComparingTo("16");
+        assertThat(data.rows().get(0).averageBySubject().get(100L)).isEqualByComparingTo("15");
         verify(monthlyReportCardRepository, never()).save(any());
     }
 
@@ -222,7 +227,6 @@ class MonthlyReportCardServiceTest {
         MonthlyReportCard card = MonthlyReportCard.builder().id(60L).tenantId(9L).studentId(30L).classId(classId)
                 .yearMonth(MONTH).overallAverage(null).rank(null).build();
         when(monthlyReportCardRepository.findByClassIdAndYearMonth(classId, MONTH)).thenReturn(List.of(card));
-        when(classSubjectQueryPort.findByClassId(classId)).thenReturn(List.of());
         when(academicsDataProvider.subjectLabels(any())).thenReturn(java.util.Map.of());
         when(academicsDataProvider.findClass(classId)).thenReturn(Optional.empty());
         when(studentDataProvider.findStudent(30L)).thenReturn(Optional.empty());
@@ -237,5 +241,32 @@ class MonthlyReportCardServiceTest {
         assertThat(data.rows()).hasSize(1);
         assertThat(data.rows().get(0).studentName()).isEqualTo("Élève #30");
         assertThat(data.rows().get(0).averageBySubject()).isEmpty();
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void classBulletinsBulkPdf_sortsByRankThenMergesEachStudentsIndividualPdf() {
+        Long classId = 1L;
+        // Volontairement renvoyés dans le désordre par le repository, comme le centralisateur — la
+        // planche doit toujours suivre le rang (1er en premier), jamais l'ordre du repository.
+        MonthlyReportCard second = MonthlyReportCard.builder().id(51L).studentId(20L).classId(classId).yearMonth(MONTH).rank(2).build();
+        MonthlyReportCard first = MonthlyReportCard.builder().id(50L).studentId(10L).classId(classId).yearMonth(MONTH).rank(1).build();
+        when(monthlyReportCardRepository.findByClassIdAndYearMonth(classId, MONTH)).thenReturn(List.of(second, first));
+        when(monthlyReportCardRepository.findById(50L)).thenReturn(Optional.of(first));
+        when(monthlyReportCardRepository.findById(51L)).thenReturn(Optional.of(second));
+        when(monthlyReportCardRepository.findLines(50L)).thenReturn(List.of());
+        when(monthlyReportCardRepository.findLines(51L)).thenReturn(List.of());
+        when(studentDataProvider.findStudent(any())).thenReturn(Optional.empty());
+        when(academicsDataProvider.findClass(classId)).thenReturn(Optional.empty());
+        when(academicsDataProvider.subjectLabels(any())).thenReturn(java.util.Map.of());
+        when(pdfGenerator.generate(any())).thenReturn(new byte[]{1}).thenReturn(new byte[]{2});
+        when(pdfMerger.merge(any())).thenReturn(new byte[]{9, 9});
+
+        byte[] result = service.classBulletinsBulkPdf(classId, MONTH);
+
+        assertThat(result).isEqualTo(new byte[]{9, 9});
+        ArgumentCaptor<List<byte[]>> captor = ArgumentCaptor.forClass(List.class);
+        verify(pdfMerger).merge(captor.capture());
+        assertThat(captor.getValue()).containsExactly(new byte[]{1}, new byte[]{2});
     }
 }
