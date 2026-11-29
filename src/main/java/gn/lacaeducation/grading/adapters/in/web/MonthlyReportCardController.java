@@ -84,9 +84,12 @@ public class MonthlyReportCardController {
                 .body(service.pdfBytes(id));
     }
 
-    @Operation(summary = "Centralisateur de classe (PDF) pour un mois : toutes les moyennes par "
-            + "matière des bulletins mensuels déjà générés pour cette classe/ce mois, classées par rang.")
-    @PreAuthorize("hasAuthority('bulletin:read')")
+    @Operation(summary = "Centralisateur de classe (PDF) pour un mois : (ré)génère d'abord les "
+            + "bulletins mensuels de la classe à partir des notes actuellement saisies, puis "
+            + "renvoie toutes les moyennes par matière, classées par rang.")
+    // bulletin:generate (pas bulletin:read) : cet appel génère désormais aussi les bulletins
+    // individuels (voir MonthlyReportCardService#classCentralizerPdf), jamais une simple lecture.
+    @PreAuthorize("hasAuthority('bulletin:generate')")
     @GetMapping("/class/{classId}/month/{yearMonth}/centralisateur/download")
     public ResponseEntity<byte[]> classCentralizerPdfDownload(@PathVariable Long classId, @PathVariable String yearMonth) {
         return ResponseEntity.ok()

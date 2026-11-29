@@ -36,7 +36,7 @@ class OpenPdfMonthlyReportCardGeneratorTest {
     @Test
     void generate_noSubjects_stillProducesValidPdf() {
         MonthlyReportCardDocument d = new MonthlyReportCardDocument(10L, "Amadou Diallo", "MAT-001",
-                "CM2", "Octobre 2026", null, null, null, List.of(), null, null);
+                "CM2", "Octobre 2026", null, null, null, List.of(), null, null, null);
 
         byte[] pdf = generator().generate(d);
 
@@ -59,7 +59,7 @@ class OpenPdfMonthlyReportCardGeneratorTest {
         }
         MonthlyReportCardDocument d = new MonthlyReportCardDocument(10L, "Fatoumata Camara", "MAT-002",
                 "9ème", "Novembre 2026", new BigDecimal("12.50"), 3, 28, lines,
-                "Bon niveau général.", "Attention à la discipline en classe.");
+                "Bon niveau général.", "Attention à la discipline en classe.", null);
 
         byte[] pdf = generator().generate(d);
 

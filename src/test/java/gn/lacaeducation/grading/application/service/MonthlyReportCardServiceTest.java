@@ -107,6 +107,93 @@ class MonthlyReportCardServiceTest {
     }
 
     @Test
+    void generateForStudent_appreciationNamesTheWeakSubjects_notJustTheGenericBand() {
+        // §retour utilisateur réel : "chaque fois c'est la même appréciation sur tous les
+        // bulletins... c'est toi qui dois fournir une appréciation réelle" — la phrase générale par
+        // tranche de moyenne doit être complétée par les matières réellement sous la moyenne (10/20).
+        Long classId = 1L, studentId = 10L, strongSubjectId = 100L, weakSubjectId = 200L;
+        Assessment strong = monthlyAssessment(1L, classId, strongSubjectId, LocalDate.of(2026, 11, 12));
+        Assessment weak = monthlyAssessment(2L, classId, weakSubjectId, LocalDate.of(2026, 11, 13));
+        when(assessmentRepository.findByClassId(classId)).thenReturn(List.of(strong, weak));
+        when(classSubjectQueryPort.findByClassId(classId)).thenReturn(List.of(
+                new ClassSubjectInfo(strongSubjectId, BigDecimal.ONE, 5L),
+                new ClassSubjectInfo(weakSubjectId, BigDecimal.ONE, 6L)));
+        when(gradeRepository.findByAssessmentId(1L))
+                .thenReturn(List.of(Grade.builder().assessmentId(1L).studentId(studentId).value(BigDecimal.valueOf(16)).build()));
+        when(gradeRepository.findByAssessmentId(2L))
+                .thenReturn(List.of(Grade.builder().assessmentId(2L).studentId(studentId).value(BigDecimal.valueOf(5)).build()));
+        when(academicsDataProvider.subjectLabels(java.util.Set.of(weakSubjectId))).thenReturn(java.util.Map.of(weakSubjectId, "Chimie"));
+        when(monthlyReportCardRepository.findByStudentIdAndClassIdAndYearMonth(studentId, classId, MONTH)).thenReturn(Optional.empty());
+        when(monthlyReportCardRepository.save(any())).thenAnswer(i -> { MonthlyReportCard c = i.getArgument(0); if (c.getId() == null) c.setId(54L); return c; });
+        when(monthlyReportCardRepository.saveLine(any())).thenAnswer(i -> i.getArgument(0));
+
+        MonthlyReportCard result = service.generateForStudent(studentId, classId, MONTH);
+
+        assertThat(result.getAutoAppreciation()).contains("Chimie");
+    }
+
+    @Test
+    void generateForStudent_usesAssessmentCoefficient_notTheClassSubjectCatalogOne() {
+        // §retour utilisateur réel : "la somme des coefficients est 16, alors que ça doit être 12,
+        // il a pris les coefficients du lycée, dont Mathématique est égal à 4... il doit prendre et
+        // afficher les coefficients qui sont sur l'évaluation, pas sur la matière" — le référentiel
+        // de classe peut être erroné (import du mauvais cycle) ; l'évaluation reste la seule source
+        // fiable du coefficient réellement appliqué ce mois-ci.
+        Long classId = 1L, studentId = 10L, subjectId = 100L;
+        Assessment a = monthlyAssessment(1L, classId, subjectId, LocalDate.of(2026, 11, 12));
+        a.setCoefficient(BigDecimal.valueOf(2));
+        when(assessmentRepository.findByClassId(classId)).thenReturn(List.of(a));
+        // Référentiel de classe (catalogue) erroné : coefficient 4 (lycée) au lieu de 2 (collège).
+        when(classSubjectQueryPort.findByClassId(classId))
+                .thenReturn(List.of(new ClassSubjectInfo(subjectId, BigDecimal.valueOf(4), 5L)));
+        when(gradeRepository.findByAssessmentId(1L))
+                .thenReturn(List.of(Grade.builder().assessmentId(1L).studentId(studentId).value(BigDecimal.TEN).build()));
+        when(monthlyReportCardRepository.findByStudentIdAndClassIdAndYearMonth(studentId, classId, MONTH)).thenReturn(Optional.empty());
+        when(monthlyReportCardRepository.save(any())).thenAnswer(i -> { MonthlyReportCard c = i.getArgument(0); if (c.getId() == null) c.setId(53L); return c; });
+        when(monthlyReportCardRepository.saveLine(any())).thenAnswer(i -> i.getArgument(0));
+
+        service.generateForStudent(studentId, classId, MONTH);
+
+        ArgumentCaptor<MonthlyReportCardLine> lineCaptor = ArgumentCaptor.forClass(MonthlyReportCardLine.class);
+        verify(monthlyReportCardRepository).saveLine(lineCaptor.capture());
+        assertThat(lineCaptor.getValue().getCoefficient()).isEqualByComparingTo("2");
+        assertThat(lineCaptor.getValue().getSubjectAverage()).isEqualByComparingTo("20.00");
+    }
+
+    @Test
+    void generateForStudent_subjectAssessedButNotYetGraded_countsAsZeroInsteadOfBeingOmitted() {
+        // §retour censeur réel : "les élèves qui ont fait 3 évaluations sont devant par rapport à
+        // ceux qui ont fait 4, ce qui n'est pas normal" — une matière avec une évaluation mensuelle
+        // créée mais pas encore notée ne doit jamais disparaître de la carte d'un élève (diviseur
+        // artificiellement réduit, moyenne faussement avantagée) : elle compte 0 jusqu'à saisie.
+        Long classId = 1L, studentId = 10L, gradedSubjectId = 100L, ungradedSubjectId = 200L;
+        Assessment graded = monthlyAssessment(1L, classId, gradedSubjectId, LocalDate.of(2026, 11, 12));
+        Assessment ungraded = monthlyAssessment(2L, classId, ungradedSubjectId, LocalDate.of(2026, 11, 13));
+        when(assessmentRepository.findByClassId(classId)).thenReturn(List.of(graded, ungraded));
+        when(classSubjectQueryPort.findByClassId(classId)).thenReturn(List.of(
+                new ClassSubjectInfo(gradedSubjectId, BigDecimal.valueOf(2), 5L),
+                new ClassSubjectInfo(ungradedSubjectId, BigDecimal.ONE, 6L)));
+        when(gradeRepository.findByAssessmentId(1L))
+                .thenReturn(List.of(Grade.builder().assessmentId(1L).studentId(studentId).value(BigDecimal.TEN).build()));
+        when(gradeRepository.findByAssessmentId(2L)).thenReturn(List.of());
+        when(monthlyReportCardRepository.findByStudentIdAndClassIdAndYearMonth(studentId, classId, MONTH)).thenReturn(Optional.empty());
+        when(monthlyReportCardRepository.save(any())).thenAnswer(i -> { MonthlyReportCard c = i.getArgument(0); if (c.getId() == null) c.setId(52L); return c; });
+        when(monthlyReportCardRepository.saveLine(any())).thenAnswer(i -> i.getArgument(0));
+
+        MonthlyReportCard result = service.generateForStudent(studentId, classId, MONTH);
+
+        // 2 × 10 = 20.00 (matière notée) + 0.00 (pas encore notée) = 20.00 / (2 + 1) = 6.67
+        assertThat(result.getOverallAverage()).isEqualByComparingTo("6.67");
+
+        ArgumentCaptor<MonthlyReportCardLine> lineCaptor = ArgumentCaptor.forClass(MonthlyReportCardLine.class);
+        verify(monthlyReportCardRepository, times(2)).saveLine(lineCaptor.capture());
+        MonthlyReportCardLine ungradedLine = lineCaptor.getAllValues().stream()
+                .filter(l -> l.getSubjectId().equals(ungradedSubjectId)).findFirst().orElseThrow();
+        assertThat(ungradedLine.getSubjectAverage()).isEqualByComparingTo("0.00");
+        assertThat(ungradedLine.getCoefficient()).isEqualByComparingTo("1");
+    }
+
+    @Test
     void regenerating_preservesExistingManualComment() {
         Long classId = 1L, studentId = 10L, subjectId = 100L;
         Assessment a = monthlyAssessment(1L, classId, subjectId, LocalDate.of(2026, 11, 12));

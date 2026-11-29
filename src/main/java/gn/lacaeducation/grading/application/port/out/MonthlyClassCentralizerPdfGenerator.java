@@ -21,10 +21,13 @@ public interface MonthlyClassCentralizerPdfGenerator {
     /** Un élève, une seule ligne de notes (pas de split semestre) — {@code averageBySubject} indexée
      * par {@code subjectId} (voir {@link SubjectColumn}), absente de la map si la matière n'a aucune
      * note mensuelle ce mois pour cet élève. */
+    /** {@code totalPoints} : Σ (note × coefficient) sur toutes les matières évaluées ce mois (§retour
+     * utilisateur : "ajouter une colonne total... la note de math × coef + note de biologie..."),
+     * jamais divisée par la somme des coefficients contrairement à {@code overallAverage}. */
     record MonthlyStudentBlock(
             Long studentId, String studentNumber, String studentName, String levelLabel,
             Map<Long, BigDecimal> averageBySubject,
-            BigDecimal overallAverage, Integer rank) {
+            BigDecimal totalPoints, BigDecimal overallAverage, Integer rank) {
     }
 
     record MonthlyCentralizer(

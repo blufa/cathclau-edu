@@ -140,12 +140,12 @@ class OpenPdfMonthlyClassCentralizerGenerator implements MonthlyClassCentralizer
     private static void table(Document doc, MonthlyCentralizer data) {
         List<SubjectColumn> subjects = data.subjects() != null ? data.subjects() : List.of();
         int fixedLeft = 3; // N°, Matricule, Prénoms et Nom
-        int fixedRight = 2; // Moyenne générale, RANG
+        int fixedRight = 3; // Total des points, Moyenne générale, RANG
         int nCols = fixedLeft + subjects.size() + fixedRight;
         float[] widths = new float[nCols];
         widths[0] = 0.4f; widths[1] = 0.9f; widths[2] = 2.1f;
         for (int i = 0; i < subjects.size(); i++) widths[fixedLeft + i] = 0.9f;
-        widths[nCols - 2] = 1f; widths[nCols - 1] = 0.6f;
+        widths[nCols - 3] = 0.9f; widths[nCols - 2] = 1f; widths[nCols - 1] = 0.6f;
 
         PdfPTable t = new PdfPTable(widths);
         t.setWidthPercentage(100);
@@ -159,6 +159,7 @@ class OpenPdfMonthlyClassCentralizerGenerator implements MonthlyClassCentralizer
         groupHeader(t, "Matricule", 1, 3);
         groupHeader(t, "Prénoms et Nom", 1, 3);
         groupHeader(t, "Moyenne par matière*", subjects.size(), 1);
+        groupHeader(t, "Total***", 1, 3);
         groupHeader(t, "Moy.**", 1, 3);
         groupHeader(t, "RANG", 1, 3);
         for (SubjectColumn s : subjects) subHeader(t, abbreviateSubject(s.subjectName()));
@@ -188,6 +189,7 @@ class OpenPdfMonthlyClassCentralizerGenerator implements MonthlyClassCentralizer
                 bodyCell(t, dec(v), bg, false);
             }
 
+            tintedCell(t, dec(b.totalPoints()), Element.ALIGN_CENTER);
             tintedCell(t, dec(b.overallAverage()), Element.ALIGN_CENTER);
             tintedCell(t, b.rank() == null ? "—" : rankLabel(b.rank()), Element.ALIGN_CENTER);
         }
@@ -207,8 +209,11 @@ class OpenPdfMonthlyClassCentralizerGenerator implements MonthlyClassCentralizer
             if (s.coefficient() != null) totalCoef = totalCoef.add(s.coefficient());
             totalCell(t, dec(s.coefficient()), TOTAL_BG, true);
         }
+        // Colonne "Total" (points) : rien à additionner matière par matière ici (contrairement au
+        // coefficient, le total de points varie par élève) — case vide, jamais le coefficient.
+        totalCell(t, "—", TOTAL_BG, true);
         PdfPCell blankEnd = new PdfPCell(new Phrase(dec(totalCoef), font(FontFactory.HELVETICA_BOLD, 7.5f, DARK)));
-        blankEnd.setColspan(fixedRight);
+        blankEnd.setColspan(2);
         blankEnd.setHorizontalAlignment(Element.ALIGN_CENTER);
         blankEnd.setBackgroundColor(TOTAL_BG);
         blankEnd.setPadding(3.2f);
@@ -222,7 +227,7 @@ class OpenPdfMonthlyClassCentralizerGenerator implements MonthlyClassCentralizer
     private static void footer(Document doc, TenantPublicInfo info) {
         String date = DateTimeFormatter.ofPattern("dd MMMM yyyy", Locale.FRENCH).format(java.time.LocalDate.now());
         String city = info != null ? info.city() : null;
-        String note = "* Moyenne mensuelle par matière · ** Moyenne générale · "
+        String note = "* Moyenne mensuelle par matière · ** Moyenne générale · *** Total des points (Σ note × coef) · "
                 + (city != null && !city.isBlank() ? "Fait à " + city + ", " : "Fait ") + "le " + date;
 
         PdfPTable t = new PdfPTable(new float[]{2f, 1f});
@@ -286,27 +291,11 @@ class OpenPdfMonthlyClassCentralizerGenerator implements MonthlyClassCentralizer
         table.addCell(cell);
     }
 
-    /** Abrège un nom de matière pour tenir sur une seule ligne d'en-tête étroite (§retour
-     * utilisateur) : sigle (première lettre de chaque mot significatif) pour les noms à 3 mots ou
-     * plus (ex. "Éducation Civique et Morale" → "ECM", "Éducation Physique et Sportive" → "EPS" —
-     * une simple troncature aurait donné "Éducat." pour les deux, ambigu) ; troncature à 6 caractères
-     * sinon (ex. "Mathématiques" → "Mathé."). Le nom complet reste sur le relevé/bulletin individuel,
-     * jamais abrégé ailleurs que sur ce document dense. */
+    // Abréviation partagée avec le diagramme du bulletin mensuel individuel — voir
+    // BulletinPremiumChrome#abbreviateSubject, jamais dupliquée ici.
     private static String abbreviateSubject(String subjectName) {
-        if (subjectName == null || subjectName.isBlank()) return "";
-        String base = subjectName.split("\\(")[0].trim();
-        String[] words = java.util.Arrays.stream(base.split("\\s+"))
-                .filter(w -> !w.isBlank() && !STOPWORDS.contains(w.toLowerCase(Locale.FRENCH)))
-                .toArray(String[]::new);
-        if (words.length >= 3) {
-            StringBuilder acronym = new StringBuilder();
-            for (String w : words) acronym.append(Character.toUpperCase(w.charAt(0)));
-            return acronym.toString();
-        }
-        return base.length() <= 6 ? base : base.substring(0, 6) + ".";
+        return BulletinPremiumChrome.abbreviateSubject(subjectName);
     }
-
-    private static final java.util.Set<String> STOPWORDS = java.util.Set.of("et", "de", "la", "le", "des", "du");
 
     private static void identityCell(PdfPTable table, String text, Color bg, int alignment) {
         PdfPCell cell = new PdfPCell(new Phrase(text, font(FontFactory.HELVETICA_BOLD, 7.5f, DARK)));
