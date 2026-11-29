@@ -56,10 +56,10 @@ class OpenPdfMonthlyClassCentralizerGeneratorTest {
         List<MonthlyStudentBlock> rows = List.of(
                 new MonthlyStudentBlock(10L, "MAT-001", "BAH Awa", "Collège",
                         Map.of(1L, BigDecimal.valueOf(16), 2L, BigDecimal.valueOf(14)),
-                        BigDecimal.valueOf(14.85), 1),
+                        BigDecimal.valueOf(104), BigDecimal.valueOf(14.85), 1),
                 new MonthlyStudentBlock(20L, "MAT-002", "CAMARA Moussa", "Collège",
                         Map.of(1L, BigDecimal.valueOf(10)),
-                        BigDecimal.valueOf(10.00), 2));
+                        BigDecimal.valueOf(30), BigDecimal.valueOf(10.00), 2));
         MonthlyCentralizer data = new MonthlyCentralizer(10L, "6ème A", "Collège", "2026-2027",
                 "Novembre 2026", subjects, rows);
 

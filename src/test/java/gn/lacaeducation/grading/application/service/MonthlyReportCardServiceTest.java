@@ -107,6 +107,34 @@ class MonthlyReportCardServiceTest {
     }
 
     @Test
+    void generateForStudent_usesAssessmentCoefficient_notTheClassSubjectCatalogOne() {
+        // §retour utilisateur réel : "la somme des coefficients est 16, alors que ça doit être 12,
+        // il a pris les coefficients du lycée, dont Mathématique est égal à 4... il doit prendre et
+        // afficher les coefficients qui sont sur l'évaluation, pas sur la matière" — le référentiel
+        // de classe peut être erroné (import du mauvais cycle) ; l'évaluation reste la seule source
+        // fiable du coefficient réellement appliqué ce mois-ci.
+        Long classId = 1L, studentId = 10L, subjectId = 100L;
+        Assessment a = monthlyAssessment(1L, classId, subjectId, LocalDate.of(2026, 11, 12));
+        a.setCoefficient(BigDecimal.valueOf(2));
+        when(assessmentRepository.findByClassId(classId)).thenReturn(List.of(a));
+        // Référentiel de classe (catalogue) erroné : coefficient 4 (lycée) au lieu de 2 (collège).
+        when(classSubjectQueryPort.findByClassId(classId))
+                .thenReturn(List.of(new ClassSubjectInfo(subjectId, BigDecimal.valueOf(4), 5L)));
+        when(gradeRepository.findByAssessmentId(1L))
+                .thenReturn(List.of(Grade.builder().assessmentId(1L).studentId(studentId).value(BigDecimal.TEN).build()));
+        when(monthlyReportCardRepository.findByStudentIdAndClassIdAndYearMonth(studentId, classId, MONTH)).thenReturn(Optional.empty());
+        when(monthlyReportCardRepository.save(any())).thenAnswer(i -> { MonthlyReportCard c = i.getArgument(0); if (c.getId() == null) c.setId(53L); return c; });
+        when(monthlyReportCardRepository.saveLine(any())).thenAnswer(i -> i.getArgument(0));
+
+        service.generateForStudent(studentId, classId, MONTH);
+
+        ArgumentCaptor<MonthlyReportCardLine> lineCaptor = ArgumentCaptor.forClass(MonthlyReportCardLine.class);
+        verify(monthlyReportCardRepository).saveLine(lineCaptor.capture());
+        assertThat(lineCaptor.getValue().getCoefficient()).isEqualByComparingTo("2");
+        assertThat(lineCaptor.getValue().getSubjectAverage()).isEqualByComparingTo("20.00");
+    }
+
+    @Test
     void generateForStudent_subjectAssessedButNotYetGraded_countsAsZeroInsteadOfBeingOmitted() {
         // §retour censeur réel : "les élèves qui ont fait 3 évaluations sont devant par rapport à
         // ceux qui ont fait 4, ce qui n'est pas normal" — une matière avec une évaluation mensuelle

@@ -109,13 +109,24 @@ public class MonthlyReportCardService {
 
         for (Map.Entry<Long, List<Assessment>> entry : bySubject.entrySet()) {
             Long subjectId = entry.getKey();
-            List<BigDecimal> values = entry.getValue().stream()
+            List<Assessment> assessmentsForSubject = entry.getValue();
+            List<BigDecimal> values = assessmentsForSubject.stream()
                     .flatMap(a -> gradeRepository.findByAssessmentId(a.getId()).stream())
                     .filter(g -> studentId.equals(g.getStudentId()) && g.getValue() != null)
                     .map(Grade::getValue)
                     .toList();
 
-            BigDecimal coef = cycleGroup == CycleGroup.PRIMAIRE ? BigDecimal.ONE : subjectCoeffMap.getOrDefault(subjectId, BigDecimal.ONE);
+            // Coefficient de L'ÉVALUATION elle-même (saisi par le professeur à sa création, voir
+            // AssessmentForm), jamais celui du référentiel/catalogue de classe : ce dernier peut être
+            // erroné ou hérité d'un autre cycle (§retour utilisateur réel : "la somme des coefficients
+            // est 16 alors que ça doit être 12, il a pris les coefficients du lycée" pour une classe
+            // réellement au collège) — l'évaluation reste la seule source fiable du coefficient
+            // réellement appliqué ce mois-ci. Repli sur le référentiel de classe seulement si
+            // l'évaluation n'en porte vraiment aucun (ne devrait pas arriver, colonne NOT NULL).
+            BigDecimal coef = cycleGroup == CycleGroup.PRIMAIRE ? BigDecimal.ONE
+                    : assessmentsForSubject.stream().map(Assessment::getCoefficient)
+                            .filter(java.util.Objects::nonNull).findFirst()
+                            .orElseGet(() -> subjectCoeffMap.getOrDefault(subjectId, BigDecimal.ONE));
             // Une note pas encore saisie compte pour 0, la matière ne doit jamais disparaître de la
             // carte (§retour censeur réel : "les élèves qui ont fait 3 évaluations sont devant par
             // rapport à ceux qui ont fait 4" — une carte générée avant que tous les professeurs aient
@@ -346,6 +357,7 @@ public class MonthlyReportCardService {
         // subjectAverage est déjà pondérée par le coefficient en interne (voir generateForStudent),
         // jamais affichée telle quelle sous peine de montrer une note "gonflée" par le coefficient.
         Map<Long, BigDecimal> averageBySubject = new java.util.LinkedHashMap<>();
+        BigDecimal totalPoints = BigDecimal.ZERO;
         for (MonthlyReportCardLine line : lines != null ? lines : List.<MonthlyReportCardLine>of()) {
             if (line.getSubjectAverage() == null) continue;
             BigDecimal coef = line.getCoefficient();
@@ -353,10 +365,13 @@ public class MonthlyReportCardService {
                     ? line.getSubjectAverage()
                     : line.getSubjectAverage().divide(coef, 2, java.math.RoundingMode.HALF_UP);
             averageBySubject.put(line.getSubjectId(), normalized);
+            // subjectAverage est déjà pondérée par le coefficient (voir generateForStudent) — somme
+            // directement, jamais la valeur normalisée ci-dessus.
+            totalPoints = totalPoints.add(line.getSubjectAverage());
         }
 
         return new MonthlyStudentBlock(card.getStudentId(), student != null ? student.studentNumber() : null,
-                fullName, levelLabel, averageBySubject, card.getOverallAverage(), card.getRank());
+                fullName, levelLabel, averageBySubject, totalPoints, card.getOverallAverage(), card.getRank());
     }
 
     private static String safe(String s) { return s == null ? "" : s; }
