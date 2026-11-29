@@ -120,9 +120,8 @@ class SalaryAdvanceServiceTest {
     }
 
     @Test
-    void grant_employeeType_fallsBackToEmployeeBaseSalary() {
+    void grant_employeeType_usesEmployeeBaseSalary() {
         when(repo.findByTenantIdAndTeacherIdAndEmployeeType(1L, 12L, EmployeeType.ADMINISTRATIVE)).thenReturn(List.of());
-        when(payslipRepo.findByTenantIdAndTeacherId(1L, 12L)).thenReturn(List.of());
         when(employeeProvider.findEmployee(12L)).thenReturn(Optional.of(
                 new EmployeeInfo(12L, "Aissatou Bah", "ADMINISTRATIVE", new BigDecimal("400000"), true, null, null, null, null, null)));
         when(repo.save(any())).thenAnswer(i -> i.getArgument(0));
@@ -131,6 +130,25 @@ class SalaryAdvanceServiceTest {
                 new BigDecimal("100000"), null, null));
 
         assertThat(a.getRemainingBalance()).isEqualByComparingTo("100000");
+        verify(payslipRepo, never()).findByTenantIdAndTeacherId(any(), any());
+    }
+
+    @Test
+    void grant_employeeType_baseSalaryKnown_usesItOverLastPayslipNetReducedByDeductions() {
+        // Même correctif que le cas enseignant/FIXE ci-dessus, mais pour le personnel non-enseignant
+        // — §retour comptable, deuxième signalement après le premier correctif : "le montant dépasse
+        // le salaire de référence" persistait pour un autre salarié, non couvert par le premier
+        // correctif (qui ne priorisait que compRepo/FIXED, pas employeeProvider).
+        when(repo.findByTenantIdAndTeacherIdAndEmployeeType(1L, 12L, EmployeeType.ADMINISTRATIVE)).thenReturn(List.of());
+        when(employeeProvider.findEmployee(12L)).thenReturn(Optional.of(
+                new EmployeeInfo(12L, "Aissatou Bah", "ADMINISTRATIVE", new BigDecimal("500000"), true, null, null, null, null, null)));
+        when(repo.save(any())).thenAnswer(i -> i.getArgument(0));
+
+        SalaryAdvance a = service.grant(new GrantCommand(1L, EmployeeType.ADMINISTRATIVE, 12L, "Aissatou Bah",
+                new BigDecimal("450000"), "Urgence", null));
+
+        assertThat(a.getRemainingBalance()).isEqualByComparingTo("450000");
+        verify(payslipRepo, never()).findByTenantIdAndTeacherId(any(), any());
     }
 
     @Test

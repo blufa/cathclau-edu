@@ -84,22 +84,29 @@ public class SalaryAdvanceService implements SalaryAdvanceUseCase {
                 .grantedByUserId(c.grantedByUserId()).build());
     }
 
-    /** Salaire de référence pour le plafond : salaire fixe connu (enseignant en mode FIXE) en
-     * priorité absolue — contrairement au net de la dernière fiche de paie, il n'est jamais rongé
-     * par des déductions déjà appliquées (avantage personnel, remboursement d'une avance
-     * précédente...) — §retour comptable : "il refuse l'avance" pour un salarié déjà lourdement
-     * prélevé le mois passé, alors que son vrai salaire de référence n'a pas changé. À défaut : net
-     * de la dernière fiche de paie générée, puis salaire de base (personnel) ou estimation théorique
-     * de l'emploi du temps (enseignant à l'heure) ; {@code null} si aucune référence n'est trouvable. */
+    /** Salaire de référence pour le plafond : salaire connu en priorité absolue — fixe (enseignant
+     * en mode FIXE) ou de base (personnel non-enseignant) — contrairement au net de la dernière
+     * fiche de paie, jamais rongé par des déductions déjà appliquées (avantage personnel,
+     * remboursement d'une avance précédente...) — §retour comptable, deux signalements réels :
+     * "il refuse l'avance" pour un enseignant en salaire fixe, PUIS à nouveau pour un autre salarié
+     * après le premier correctif (qui ne couvrait que le cas enseignant/FIXE) — la même logique de
+     * priorité s'applique à N'IMPORTE QUEL salarié ayant un salaire de référence connu, enseignant
+     * ou non. À défaut (enseignant à l'heure, ou salaire de base non connu) : net de la dernière
+     * fiche de paie générée, puis estimation théorique de l'emploi du temps (enseignant à l'heure
+     * uniquement) ; {@code null} si aucune référence n'est trouvable. */
     private BigDecimal referenceSalary(Long tenantId, Long teacherId, EmployeeType type) {
-        if (type == EmployeeType.TEACHER) {
-            BigDecimal fixed = compRepo.findByTeacherId(teacherId)
-                    .filter(c -> c.getPayMode() == PayMode.FIXED)
-                    .map(gn.lacaeducation.payroll.domain.TeacherCompensation::getFixedSalary)
-                    .filter(v -> v != null && v.signum() > 0)
-                    .orElse(null);
-            if (fixed != null) return fixed;
-        }
+        BigDecimal known = type == EmployeeType.TEACHER
+                ? compRepo.findByTeacherId(teacherId)
+                        .filter(c -> c.getPayMode() == PayMode.FIXED)
+                        .map(gn.lacaeducation.payroll.domain.TeacherCompensation::getFixedSalary)
+                        .filter(v -> v != null && v.signum() > 0)
+                        .orElse(null)
+                : employeeProvider.findEmployee(teacherId)
+                        .map(EmployeePublicInfoProvider.EmployeeInfo::baseSalary)
+                        .filter(v -> v != null && v.signum() > 0)
+                        .orElse(null);
+        if (known != null) return known;
+
         List<Payslip> slips = payslipRepo.findByTenantIdAndTeacherId(tenantId, teacherId).stream()
                 .filter(p -> p.getEmployeeType() == type)
                 .sorted(Comparator.comparing(Payslip::getCreatedAt, Comparator.nullsFirst(Comparator.naturalOrder())).reversed())
@@ -119,10 +126,7 @@ public class SalaryAdvanceService implements SalaryAdvanceUseCase {
                     .computeTheoreticalMonthlyPay(teacherId, now.getYear(), now.getMonthValue()).grossPay();
             return theoretical != null && theoretical.signum() > 0 ? theoretical : null;
         }
-        return employeeProvider.findEmployee(teacherId)
-                .map(EmployeePublicInfoProvider.EmployeeInfo::baseSalary)
-                .filter(v -> v != null && v.signum() > 0)
-                .orElse(null);
+        return null;
     }
 
     @Override
