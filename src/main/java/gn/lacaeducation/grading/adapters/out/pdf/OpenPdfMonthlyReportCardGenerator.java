@@ -3,6 +3,7 @@ package gn.lacaeducation.grading.adapters.out.pdf;
 import com.lowagie.text.Document;
 import com.lowagie.text.Element;
 import com.lowagie.text.FontFactory;
+import com.lowagie.text.Image;
 import com.lowagie.text.PageSize;
 import com.lowagie.text.Paragraph;
 import com.lowagie.text.Phrase;
@@ -104,6 +105,9 @@ class OpenPdfMonthlyReportCardGenerator implements MonthlyReportCardPdfGenerator
         }
     }
 
+    // Photo (gauche) + carte d'identité (droite) — même disposition que le bulletin officiel
+    // (OpenPdfReportCardGenerator#identityCard, §retour utilisateur : "mettre la photo de l'élève
+    // sur le bulletin"), jamais recréée en double ici.
     private static void identityRow(Document doc, MonthlyReportCardDocument d) {
         PdfPTable grid = new PdfPTable(new float[]{1.4f, 1f});
         grid.setWidthPercentage(100);
@@ -112,16 +116,31 @@ class OpenPdfMonthlyReportCardGenerator implements MonthlyReportCardPdfGenerator
         identityCell(grid, "Classe", safe(d.className(), "—"), true, false);
         identityCell(grid, "Mois", safe(d.monthLabel(), "—"), false, false);
 
-        PdfPCell outer = new PdfPCell();
-        outer.setBorder(0);
-        outer.setPadding(0);
-        outer.setCellEvent(RoundedCellBorder.fillAndBorder(mm(2.5f), WHITE, BORDER, 0.8f));
-        outer.addElement(grid);
+        PdfPCell gridOuter = new PdfPCell();
+        gridOuter.setBorder(0);
+        gridOuter.setPadding(0);
+        gridOuter.setCellEvent(RoundedCellBorder.fillAndBorder(mm(2.5f), WHITE, BORDER, 0.8f));
+        gridOuter.addElement(grid);
 
-        PdfPTable row = new PdfPTable(1);
+        PdfPTable row = new PdfPTable(new float[]{0.62f, 3f});
         row.setWidthPercentage(100);
         row.setSpacingAfter(mm(3.8f));
-        row.addCell(outer);
+
+        PdfPCell photoCell = new PdfPCell();
+        photoCell.setBorder(0);
+        photoCell.setPadding(0);
+        photoCell.setFixedHeight(mm(22));
+        photoCell.setHorizontalAlignment(Element.ALIGN_CENTER);
+        photoCell.setVerticalAlignment(Element.ALIGN_MIDDLE);
+        photoCell.setCellEvent(RoundedCellBorder.fillAndBorder(mm(2.5f), new Color(241, 236, 223), BORDER, 0.8f));
+        Image photo = gn.lacaeducation.common.pdf.SchoolPdfHeader.loadLogo(d.studentPhoto());
+        if (photo != null) {
+            photo.scaleToFit(mm(17), mm(21));
+            photo.setAlignment(Element.ALIGN_MIDDLE);
+            photoCell.addElement(photo);
+        }
+        row.addCell(photoCell);
+        row.addCell(gridOuter);
         doc.add(row);
     }
 
