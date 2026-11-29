@@ -287,12 +287,16 @@ public class MonthlyReportCardService {
         return MONTHS_FR[ym.getMonthValue() - 1] + " " + ym.getYear();
     }
 
-    /** Centralisateur de classe pour un mois (§censeur) : une mise en forme "classe entière" des
-     * bulletins mensuels déjà générés ({@link #generateForClass}) — aucun nouveau calcul de moyenne
-     * ni de rang, juste une lecture des {@link MonthlyReportCard}/{@link MonthlyReportCardLine}
-     * existants, triés par rang (déjà posé par {@link #updateRanks}). */
-    @Transactional(readOnly = true)
+    /** Centralisateur de classe pour un mois (§censeur) : (ré)génère d'abord les bulletins
+     * individuels de la classe pour ce mois ({@link #generateForClass}) à partir des notes
+     * actuellement saisies, puis met en forme le résultat "classe entière" — §retour utilisateur :
+     * "dès que les notes sont saisies, le centralisateur doit commencer à faire le calcul, même
+     * avant de générer les bulletins" — l'utilisateur ne doit plus avoir à cliquer sur "Générer pour
+     * la classe" séparément avant d'ouvrir le centralisateur ; les bulletins individuels restent un
+     * sous-produit de ce même calcul, pas un préalable manuel. */
+    @Transactional
     public byte[] classCentralizerPdf(Long classId, YearMonth month) {
+        generateForClass(classId, month);
         List<MonthlyReportCard> cards = monthlyReportCardRepository.findByClassIdAndYearMonth(classId, month);
 
         // Les notes de chaque carte sont chargées une seule fois ici — réutilisées à la fois pour
