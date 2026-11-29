@@ -140,22 +140,27 @@ public final class BulletinPremiumChrome {
     public static void titleBar(Document doc, String title) {
         PdfPTable t = new PdfPTable(new float[]{1f, 0f, 1f});
         t.setWidthPercentage(100);
-        t.setSpacingAfter(mm(2.2f));
+        // §retour utilisateur : le titre était trop collé au filet or — hauteur des filets et
+        // espacement après relevés pour laisser respirer le texte au-dessus/en dessous.
+        t.setSpacingAfter(mm(4));
         t.getDefaultCell().setBorder(0);
 
         PdfPCell line1 = new PdfPCell();
         line1.setBorder(Rectangle.BOTTOM);
         line1.setBorderColorBottom(GOLD);
         line1.setBorderWidthBottom(0.8f);
-        line1.setFixedHeight(mm(6.5f));
+        line1.setFixedHeight(mm(8.5f));
         t.addCell(line1);
 
         PdfPCell titleCell = new PdfPCell(new Phrase(title, font(SERIF_BOLD, FontFactory.TIMES_BOLD, 17, DARK_GREEN)));
         titleCell.setBorder(0);
         titleCell.setHorizontalAlignment(Element.ALIGN_CENTER);
+        titleCell.setVerticalAlignment(Element.ALIGN_MIDDLE);
         titleCell.setPadding(0);
         titleCell.setPaddingLeft(mm(3));
         titleCell.setPaddingRight(mm(3));
+        titleCell.setPaddingTop(mm(1.5f));
+        titleCell.setPaddingBottom(mm(1.5f));
         titleCell.setNoWrap(true);
         t.addCell(titleCell);
 
@@ -163,7 +168,7 @@ public final class BulletinPremiumChrome {
         line2.setBorder(Rectangle.BOTTOM);
         line2.setBorderColorBottom(GOLD);
         line2.setBorderWidthBottom(0.8f);
-        line2.setFixedHeight(mm(6.5f));
+        line2.setFixedHeight(mm(8.5f));
         t.addCell(line2);
 
         doc.add(t);
@@ -361,7 +366,9 @@ public final class BulletinPremiumChrome {
                                                  String roleLabel, TenantPublicInfo info) {
         PdfPTable t = new PdfPTable(new float[]{1.6f, 1f});
         t.setWidthPercentage(100);
-        t.setSpacingBefore(mm(4));
+        // §retour utilisateur : l'appréciation était trop proche du diagramme en bâtonnets
+        // au-dessus (sur le bulletin mensuel, qui en ajoute un) — plus d'espace avant ce bloc.
+        t.setSpacingBefore(mm(7));
 
         PdfPTable appreciationInner = new PdfPTable(new float[]{0.08f, 1f});
         appreciationInner.setWidthPercentage(100);
@@ -381,10 +388,12 @@ public final class BulletinPremiumChrome {
         }
         appreciationInner.addCell(content);
 
-        // 20mm (contre 26mm côté bulletin officiel, méthode séparée, non partagée — voir
-        // OpenPdfReportCardGenerator) : le mensuel ajoute un diagramme en bâtonnets au-dessus, il a
-        // besoin de chaque mm pour tenir sur une seule page (§retour utilisateur).
-        float blockHeight = mm(20);
+        // 24mm (contre 26mm côté bulletin officiel, méthode séparée, non partagée — voir
+        // OpenPdfReportCardGenerator) : assez proche pour laisser une vraie place à la signature et
+        // au cachet (§retour utilisateur : "pas d'espace de signature et cachet") — la hauteur du
+        // diagramme en bâtonnets du bulletin mensuel se réduit dynamiquement pour compenser (voir
+        // FOOTER_BLOCK_RESERVE côté OpenPdfMonthlyReportCardGenerator).
+        float blockHeight = mm(24);
         PdfPCell left = new PdfPCell();
         left.setBorder(0);
         left.setPadding(0);
@@ -398,6 +407,14 @@ public final class BulletinPremiumChrome {
         PdfPTable sign = new PdfPTable(1);
         sign.setWidthPercentage(100);
 
+        // §retour utilisateur : "Fait à ..., le ..." était trop collé en haut de cette colonne —
+        // un peu d'air avant, au lieu de démarrer pile au même niveau que le libellé de la boîte
+        // d'appréciation à gauche.
+        PdfPCell topSpacer = new PdfPCell();
+        topSpacer.setBorder(0);
+        topSpacer.setFixedHeight(mm(4));
+        sign.addCell(topSpacer);
+
         Paragraph faitA = new Paragraph((city != null && !city.isBlank() ? "Fait à " + city + ", " : "Fait ") + "le " + date,
                 font(SANS, FontFactory.HELVETICA, 8.5f, TEXT_GREY));
         faitA.setAlignment(Element.ALIGN_CENTER);
@@ -408,14 +425,18 @@ public final class BulletinPremiumChrome {
         role.setSpacingBefore(2f);
         sign.addCell(noBorderCell(role));
 
+        // Espace réservé à la signature manuscrite + au cachet de l'école, entre le rôle et le trait
+        // de signature — §retour utilisateur : "pas d'espace de signature et cachet", une simple
+        // ligne vide (hauteur de police) ne laissait quasiment rien pour écrire/tamponner.
         PdfPCell blank = new PdfPCell(new Phrase(" ", font(SANS, FontFactory.HELVETICA, 11, WHITE)));
         blank.setBorder(0);
+        blank.setFixedHeight(mm(13));
         sign.addCell(blank);
 
+        // §retour utilisateur : "enlève-moi la ligne qui entre [le rôle] et son nom" — juste
+        // l'espace réservé à la signature/cachet ci-dessus suffit, pas de trait en plus.
         PdfPCell lineHolder = new PdfPCell();
-        lineHolder.setBorder(Rectangle.TOP);
-        lineHolder.setBorderColorTop(new Color(184, 176, 156));
-        lineHolder.setBorderWidthTop(0.6f);
+        lineHolder.setBorder(0);
         lineHolder.setPadding(0);
         if (info != null && info.director() != null && !info.director().isBlank()) {
             Paragraph director = new Paragraph(info.director(), font(SERIF_BOLD, FontFactory.TIMES_BOLD, 13, DARK_TEXT));
@@ -486,5 +507,32 @@ public final class BulletinPremiumChrome {
 
     public static String safe(String value, String fallback) {
         return value == null || value.isBlank() ? fallback : value;
+    }
+
+    private static final java.util.Set<String> ABBREVIATION_STOPWORDS = java.util.Set.of("et", "de", "la", "le", "des", "du");
+
+    /** Nom de matière abrégé pour un en-tête de colonne/diagramme étroit : acronyme pour 3+ mots
+     * (ex. "Éducation Civique et Morale" → "ECM"), sinon tronqué à 6 caractères. Cas particulier
+     * Français (Dictée - Questions)/(Rédaction) : le préfixe "Français" ne distingue rien entre les
+     * deux (contrairement au contenu entre parenthèses pour ce cas précis, qui EST la matière réelle,
+     * contrairement au cas général où ce ne serait que le coefficient) — §retour utilisateur : "il
+     * récupère Français Dictée et Question / Français Rédaction, au lieu de mettre juste Dictée et
+     * Rédaction abrégées", repris à l'identique sur le diagramme du bulletin mensuel. */
+    public static String abbreviateSubject(String subjectName) {
+        if (subjectName == null || subjectName.isBlank()) return "";
+        String normalized = java.text.Normalizer.normalize(subjectName, java.text.Normalizer.Form.NFD)
+                .replaceAll("\\p{M}", "").toLowerCase(Locale.FRENCH);
+        if (normalized.contains("dictee")) return "Dictée/Qst";
+        if (normalized.contains("redaction")) return "Rédaction";
+        String base = subjectName.split("\\(")[0].trim();
+        String[] words = java.util.Arrays.stream(base.split("\\s+"))
+                .filter(w -> !w.isBlank() && !ABBREVIATION_STOPWORDS.contains(w.toLowerCase(Locale.FRENCH)))
+                .toArray(String[]::new);
+        if (words.length >= 3) {
+            StringBuilder acronym = new StringBuilder();
+            for (String w : words) acronym.append(Character.toUpperCase(w.charAt(0)));
+            return acronym.toString();
+        }
+        return base.length() <= 6 ? base : base.substring(0, 6) + ".";
     }
 }

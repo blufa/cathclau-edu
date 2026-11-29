@@ -291,37 +291,11 @@ class OpenPdfMonthlyClassCentralizerGenerator implements MonthlyClassCentralizer
         table.addCell(cell);
     }
 
-    /** Abrège un nom de matière pour tenir sur une seule ligne d'en-tête étroite (§retour
-     * utilisateur) : sigle (première lettre de chaque mot significatif) pour les noms à 3 mots ou
-     * plus (ex. "Éducation Civique et Morale" → "ECM", "Éducation Physique et Sportive" → "EPS" —
-     * une simple troncature aurait donné "Éducat." pour les deux, ambigu) ; troncature à 6 caractères
-     * sinon (ex. "Mathématiques" → "Mathé."). Le nom complet reste sur le relevé/bulletin individuel,
-     * jamais abrégé ailleurs que sur ce document dense. */
+    // Abréviation partagée avec le diagramme du bulletin mensuel individuel — voir
+    // BulletinPremiumChrome#abbreviateSubject, jamais dupliquée ici.
     private static String abbreviateSubject(String subjectName) {
-        if (subjectName == null || subjectName.isBlank()) return "";
-        // "Français (Dictée - Questions)" / "Français (Rédaction)" : le préfixe "Français" ne
-        // distingue rien entre les deux colonnes (contrairement au cas général ci-dessous, où le
-        // contenu entre parenthèses n'est que le coefficient, sans intérêt à afficher) — seule la
-        // partie réellement entre parenthèses identifie la matière ici (§retour utilisateur : "il
-        // récupère Français Dictée et Question / Français Rédaction, au lieu de mettre juste Dictée
-        // et Rédaction abrégées").
-        String normalized = java.text.Normalizer.normalize(subjectName, java.text.Normalizer.Form.NFD)
-                .replaceAll("\\p{M}", "").toLowerCase(Locale.FRENCH);
-        if (normalized.contains("dictee")) return "Dictée/Qst";
-        if (normalized.contains("redaction")) return "Rédaction";
-        String base = subjectName.split("\\(")[0].trim();
-        String[] words = java.util.Arrays.stream(base.split("\\s+"))
-                .filter(w -> !w.isBlank() && !STOPWORDS.contains(w.toLowerCase(Locale.FRENCH)))
-                .toArray(String[]::new);
-        if (words.length >= 3) {
-            StringBuilder acronym = new StringBuilder();
-            for (String w : words) acronym.append(Character.toUpperCase(w.charAt(0)));
-            return acronym.toString();
-        }
-        return base.length() <= 6 ? base : base.substring(0, 6) + ".";
+        return BulletinPremiumChrome.abbreviateSubject(subjectName);
     }
-
-    private static final java.util.Set<String> STOPWORDS = java.util.Set.of("et", "de", "la", "le", "des", "du");
 
     private static void identityCell(PdfPTable table, String text, Color bg, int alignment) {
         PdfPCell cell = new PdfPCell(new Phrase(text, font(FontFactory.HELVETICA_BOLD, 7.5f, DARK)));

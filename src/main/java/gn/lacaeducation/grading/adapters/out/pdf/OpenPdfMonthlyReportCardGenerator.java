@@ -58,8 +58,10 @@ class OpenPdfMonthlyReportCardGenerator implements MonthlyReportCardPdfGenerator
     private static final float MAX_CHART_HEIGHT = 120f;
     private static final float CHART_LABEL_SPACE = 30f;
     // Hauteur estimée du bloc appréciation+signature (voir appreciationAndSignature) — réservée AVANT
-    // de calculer la hauteur du diagramme, pour que les deux tiennent ensemble sur la page.
-    private static final float FOOTER_BLOCK_RESERVE = mm(30f);
+    // de calculer la hauteur du diagramme, pour que les deux tiennent ensemble sur la page. Relevée
+    // de 30 à 40mm avec l'agrandissement du bloc signature (§retour utilisateur : espace pour
+    // signature/cachet) — le diagramme se réduit dynamiquement pour compenser, jamais l'inverse.
+    private static final float FOOTER_BLOCK_RESERVE = mm(45f);
 
     private final TenantInfoProvider tenantInfoProvider;
 
@@ -265,7 +267,11 @@ class OpenPdfMonthlyReportCardGenerator implements MonthlyReportCardPdfGenerator
             cb.showTextAligned(Element.ALIGN_CENTER, dec(avg), x + barWidth / 2f, baseline + h + 3f, 0);
             cb.endText();
 
-            String label = truncate(l.subjectName(), 10);
+            // Même abréviation que la colonne du centralisateur (§retour utilisateur : "sur le
+            // diagramme il faut mettre Dictées/Qst et Rédaction comme ce que tu as fait pour la
+            // colonne") — jamais la troncature générique, qui écrasait "Français (Dictée...)" et
+            // "Français (Rédaction)" en un "Français (…" identique pour les deux.
+            String label = abbreviateSubject(l.subjectName());
             cb.beginText();
             cb.setFontAndSize(gn.lacaeducation.common.pdf.DesignFonts.SANS, 6.5f);
             cb.showTextAligned(Element.ALIGN_CENTER, label, x + barWidth / 2f, baseline - 10f, 0);
@@ -289,12 +295,7 @@ class OpenPdfMonthlyReportCardGenerator implements MonthlyReportCardPdfGenerator
         if (lines.isEmpty()) {
             lines.add(new Paragraph("—", font(null, FontFactory.HELVETICA_OBLIQUE, 9.5f, TEXT_GREY)));
         }
-        BulletinPremiumChrome.appreciationAndSignature(doc, "Appréciation du censeur", lines, "Le Censeur", info);
-    }
-
-    private static String truncate(String s, int max) {
-        if (s == null) return "";
-        return s.length() <= max ? s : s.substring(0, max - 1) + "…";
+        BulletinPremiumChrome.appreciationAndSignature(doc, "Appréciation du censeur", lines, "Le Principal", info);
     }
 
     /** Ramène une moyenne déjà "gonflée" par le coefficient (voir SubjectSemesterAverage) à une note
