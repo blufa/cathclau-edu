@@ -116,26 +116,48 @@ class SchoolPayrollStatsProviderAdapterTest {
         assertThat(summary.teacherMonthlyPayroll()).isEqualByComparingTo("900000");
     }
 
-    // §retour comptable, écart constaté en production ("je ne sais pas d'où vient cet écart") : la
-    // répartition Maternelle/Primaire/Secondaire/Personnel se base désormais sur les fiches PAID
-    // réellement décaissées ce mois (même source que actualPaidSalariesTotal), jamais sur la masse
-    // théorique projetée (teacherPayrollMass/activeStaffPayroll) — les deux cumuls se rapprochent enfin.
+    // §retour comptable : "l'état financier doit tout afficher, même si rien n'a été payé d'abord,
+    // c'est juste pour savoir combien doit sortir de la caisse ce mois" — la répartition
+    // Maternelle/Primaire/Secondaire/Personnel se base désormais sur les fiches DUES ce mois
+    // (VALIDÉES ou PAYÉES, jamais les brouillons), peu importe si déjà payées ou pas ; seul
+    // actualPaidSalariesTotal (utilisé par "Encaissé net" côté frontend) reste strictement limité
+    // aux fiches réellement PAYÉES, pour ne jamais gonfler un compteur de caisse en temps réel avec
+    // de la paie encore due mais pas sortie — écart exact (~7M GNF) signalé par le comptable en
+    // novembre quand des fiches d'enseignants validées n'avaient pas encore été marquées payées.
 
     @Test
-    void monthlyFinancialSummary_basesBreakdownOnActualPaidPayslipsByTeacherCycle() {
+    void monthlyFinancialSummary_dueBreakdownIncludesValidatedUnpaid_actualPaidDoesNot() {
+        LocalDateTime octoberPeriod = LocalDateTime.of(2026, 10, 1, 0, 0);
+        // Payée en octobre : compte dans le dû ET dans le réellement payé (cycle Maternelle).
         Payslip maternelleTeacher = Payslip.builder().employeeType(EmployeeType.TEACHER).teacherId(1L)
+                .status(PayslipStatus.PAID).periodStart(octoberPeriod.toLocalDate())
                 .netSalary(new BigDecimal("1000000")).paidAt(LocalDateTime.of(2026, 10, 20, 10, 0)).build();
-        Payslip secondaryTeacher = Payslip.builder().employeeType(EmployeeType.TEACHER).teacherId(2L)
-                .netSalary(new BigDecimal("1200000")).paidAt(LocalDateTime.of(2026, 10, 21, 10, 0)).build();
+        // Validée pour octobre mais jamais marquée payée : compte dans le dû (cycle Secondaire),
+        // jamais dans actualPaidSalariesTotal — c'est exactement le cas qui manquait avant.
+        Payslip secondaryTeacherUnpaid = Payslip.builder().employeeType(EmployeeType.TEACHER).teacherId(2L)
+                .status(PayslipStatus.VALIDATED).periodStart(octoberPeriod.toLocalDate())
+                .netSalary(new BigDecimal("1200000")).paidAt(null).build();
+        // Brouillon pour octobre : ne doit compter NULLE PART, même pas dans le dû (montant pas
+        // encore fiable/validé).
+        Payslip draftTeacher = Payslip.builder().employeeType(EmployeeType.TEACHER).teacherId(3L)
+                .status(PayslipStatus.DRAFT).periodStart(octoberPeriod.toLocalDate())
+                .netSalary(new BigDecimal("999999")).paidAt(null).build();
         Payslip staffPayslip = Payslip.builder().employeeType(EmployeeType.ADMINISTRATIVE).teacherId(9L)
+                .status(PayslipStatus.PAID).periodStart(octoberPeriod.toLocalDate())
                 .netSalary(new BigDecimal("300000")).paidAt(LocalDateTime.of(2026, 10, 22, 10, 0)).build();
-        // Payée le mois précédent — ne doit JAMAIS compter dans l'état financier d'octobre.
+        // Fiche de septembre (période ET paiement) — ne doit JAMAIS compter dans l'état financier
+        // d'octobre (ni dû ni payé).
         Payslip paidLastMonth = Payslip.builder().employeeType(EmployeeType.TEACHER).teacherId(1L)
+                .status(PayslipStatus.PAID).periodStart(LocalDateTime.of(2026, 9, 1, 0, 0).toLocalDate())
                 .netSalary(new BigDecimal("400000")).paidAt(LocalDateTime.of(2026, 9, 20, 10, 0)).build();
-        when(payslipRepository.findByTenantIdAndStatus(10L, PayslipStatus.PAID)).thenReturn(List.of(
-                maternelleTeacher, secondaryTeacher, staffPayslip, paidLastMonth));
+        when(payslipRepository.findByTenantId(10L)).thenReturn(List.of(
+                maternelleTeacher, secondaryTeacherUnpaid, draftTeacher, staffPayslip, paidLastMonth));
+        // Deux appels distincts : le dû porte sur les enseignants 1 et 2 (validés/payés d'octobre),
+        // le réellement payé ne porte que sur l'enseignant 1 (seul payé en octobre).
         when(payrollService.resolveTeacherCycles(List.of(1L, 2L)))
                 .thenReturn(java.util.Map.of(1L, "MATERNELLE", 2L, "SECONDAIRE"));
+        when(payrollService.resolveTeacherCycles(List.of(1L)))
+                .thenReturn(java.util.Map.of(1L, "MATERNELLE"));
         SalaryAdvance inMonth = SalaryAdvance.builder().teacherId(5L).teacherName("Mamadou Diallo")
                 .employeeType(EmployeeType.TEACHER).amount(new BigDecimal("300000"))
                 .status(SalaryAdvanceStatus.ACTIVE).grantedAt(LocalDateTime.of(2026, 10, 15, 9, 0)).build();
@@ -148,24 +170,22 @@ class SchoolPayrollStatsProviderAdapterTest {
         when(salaryAdvanceService.findByTenant(10L)).thenReturn(List.of(inMonth, otherMonth, cancelledInMonth));
         when(academics.findClassesByHeadTeacher(5L)).thenReturn(List.of(
                 new ClassPublicInfo(1L, "CM2", "CM2", "NORMALE", null, 5L, "PRIMAIRE")));
-        // §retour comptable, "surplus" de 2,4M GNF inexpliqué sur le tableau de bord : collectedTotal
-        // doit porter le MÊME mois (octobre) que actualPaidSalariesTotal ci-dessous, jamais un cumul
-        // depuis le début de l'année — c'est exactement ce que le frontend soustrayait par erreur.
         when(collectionStatsProvider.collectedTotal(10L, 2026, 10)).thenReturn(new BigDecimal("4000000"));
 
         MonthlyFinancialSummary summary = adapter.monthlyFinancialSummary(10L, 2026, 10);
 
         assertThat(summary.collectedTotal()).isEqualByComparingTo("4000000");
+        // Dû : inclut la fiche validée mais pas encore payée (1 200 000).
         assertThat(summary.maternelleTeacherPayroll()).isEqualByComparingTo("1000000");
         assertThat(summary.secondaryTeacherPayroll()).isEqualByComparingTo("1200000");
         assertThat(summary.primaryTeacherPayroll()).isEqualByComparingTo("0");
         assertThat(summary.staffPayroll()).isEqualByComparingTo("300000");
         assertThat(summary.salaryAdvancesTotal()).isEqualByComparingTo("300000");
-        // 1 000 000 + 1 200 000 + 300 000 (fiches payées en octobre) + 300 000 (avance d'octobre).
+        // 1 000 000 + 1 200 000 (dû, enseignants) + 300 000 (personnel) + 300 000 (avance d'octobre).
         assertThat(summary.total()).isEqualByComparingTo("2800000");
-        // Même rapprochement que "Cumul payé pour la paie" (frontend) : actualPaidSalariesTotal +
-        // salaryAdvancesTotal == total ci-dessus.
-        assertThat(summary.actualPaidSalariesTotal()).isEqualByComparingTo("2500000");
+        // Réellement payé : SEULEMENT la fiche Maternelle (1 000 000) + le personnel (300 000) —
+        // jamais les 1 200 000 encore dus mais pas payés de l'enseignant Secondaire.
+        assertThat(summary.actualPaidSalariesTotal()).isEqualByComparingTo("1300000");
         assertThat(summary.advances()).hasSize(1);
         assertThat(summary.advances().get(0).employeeName()).isEqualTo("Mamadou Diallo");
         assertThat(summary.advances().get(0).className()).isEqualTo("CM2");
@@ -173,7 +193,7 @@ class SchoolPayrollStatsProviderAdapterTest {
 
     @Test
     void monthlyFinancialSummary_nonTeacherAdvance_noClassName() {
-        when(payslipRepository.findByTenantIdAndStatus(10L, PayslipStatus.PAID)).thenReturn(List.of());
+        when(payslipRepository.findByTenantId(10L)).thenReturn(List.of());
         SalaryAdvance staffAdvance = SalaryAdvance.builder().teacherId(8L).teacherName("Aissatou Sow")
                 .employeeType(EmployeeType.ADMINISTRATIVE).amount(new BigDecimal("150000"))
                 .status(SalaryAdvanceStatus.ACTIVE).grantedAt(LocalDateTime.of(2026, 10, 5, 9, 0)).build();
