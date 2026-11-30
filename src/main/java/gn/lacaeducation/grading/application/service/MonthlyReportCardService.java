@@ -60,6 +60,7 @@ public class MonthlyReportCardService {
     private final StudentDataProvider studentDataProvider;
     private final MonthlyReportCardPdfGenerator pdfGenerator;
     private final MonthlyClassCentralizerPdfGenerator centralizerGenerator;
+    private final gn.lacaeducation.grading.application.port.out.ClassResultSheetPdfGenerator resultSheetGenerator;
     private final PdfMergerPort pdfMerger;
 
     private static final String[] MONTHS_FR = {"Janvier", "Février", "Mars", "Avril", "Mai", "Juin",
@@ -344,9 +345,15 @@ public class MonthlyReportCardService {
                 .map(c -> c.levelLabel() != null && !c.levelLabel().isBlank() ? c.label() + " (" + c.levelLabel() + ")" : c.label())
                 .orElse(null);
 
+        // §retour fondateur ("Le Principal") : le centralisateur (mensuel comme semestriel/annuel,
+        // voir ReportCardService#classCentralizerPdf) classe désormais par ordre ALPHABÉTIQUE, plus
+        // par ordre de mérite — le rang par mérite reste affiché dans sa propre colonne (inchangé),
+        // seul l'ORDRE DES LIGNES change. Le classement par mérite reste disponible à part, sur la
+        // nouvelle "fiche de résultat" du mois (voir #classResultSheetPdf).
         List<MonthlyStudentBlock> rows = cards.stream()
-                .sorted(java.util.Comparator.comparing((MonthlyReportCard c) -> c.getRank() == null ? Integer.MAX_VALUE : c.getRank()))
                 .map(card -> toMonthlyStudentBlock(card, levelLabel, linesByCard.get(card.getId())))
+                .sorted(java.util.Comparator.comparing(MonthlyStudentBlock::studentName,
+                        java.util.Comparator.nullsLast(String::compareToIgnoreCase)))
                 .toList();
 
         Long tenantId = cards.stream().map(MonthlyReportCard::getTenantId)
@@ -355,6 +362,47 @@ public class MonthlyReportCardService {
 
         return centralizerGenerator.generate(new MonthlyCentralizer(
                 tenantId, className, levelLabel, schoolYear, monthLabel(month), subjects, rows));
+    }
+
+    /** Fiche de résultat de classe pour un mois (§retour fondateur, "Le Principal") : N°, Matricule,
+     * Prénoms et Nom, Moyenne, Rang — classée par ordre de MÉRITE, contrairement au centralisateur
+     * (désormais alphabétique, voir {@link #classCentralizerPdf}). (Ré)génère d'abord les bulletins
+     * de la classe comme le centralisateur, pour les mêmes raisons (notes à jour sans préalable
+     * manuel). */
+    @Transactional
+    public byte[] classResultSheetPdf(Long classId, YearMonth month) {
+        generateForClass(classId, month);
+        List<MonthlyReportCard> cards = monthlyReportCardRepository.findByClassIdAndYearMonth(classId, month);
+
+        List<Long> studentIds = cards.stream().map(MonthlyReportCard::getStudentId).toList();
+        Map<Long, StudentPublicInfo> studentById = studentIds.stream()
+                .map(id -> studentDataProvider.findStudent(id).orElse(null))
+                .filter(java.util.Objects::nonNull)
+                .collect(Collectors.toMap(StudentPublicInfo::id, s -> s, (a, b) -> a));
+
+        List<gn.lacaeducation.grading.application.port.out.ClassResultSheetPdfGenerator.ResultRow> rows = cards.stream()
+                .map(card -> {
+                    StudentPublicInfo student = studentById.get(card.getStudentId());
+                    String fullName = student == null ? "Élève #" + card.getStudentId()
+                            : (safeUpper(student.lastName()) + " " + safe(student.firstName())).trim();
+                    return new gn.lacaeducation.grading.application.port.out.ClassResultSheetPdfGenerator.ResultRow(
+                            student != null ? student.studentNumber() : null, fullName,
+                            card.getOverallAverage(), card.getRank());
+                })
+                .sorted(java.util.Comparator.comparing((gn.lacaeducation.grading.application.port.out.ClassResultSheetPdfGenerator.ResultRow r) ->
+                        r.rank() == null ? Integer.MAX_VALUE : r.rank()))
+                .toList();
+
+        String className = academicsDataProvider.findClass(classId)
+                .map(c -> c.levelLabel() != null && !c.levelLabel().isBlank() ? c.label() + " (" + c.levelLabel() + ")" : c.label())
+                .orElse(null);
+        String levelLabel = academicsDataProvider.findClass(classId).map(c -> c.levelLabel()).orElse(null);
+        Long tenantId = cards.stream().map(MonthlyReportCard::getTenantId)
+                .filter(java.util.Objects::nonNull).findFirst().orElseGet(TenantContext::get);
+        String schoolYear = tenantId == null ? null : academicsDataProvider.currentAcademicYearLabel(tenantId).orElse(null);
+
+        return resultSheetGenerator.generate(new gn.lacaeducation.grading.application.port.out.ClassResultSheetPdfGenerator.ClassResultSheet(
+                tenantId, className, levelLabel, schoolYear, monthLabel(month), rows));
     }
 
     /** "Planche" de bulletins mensuels (§retour utilisateur : "donner la possibilité d'imprimer les

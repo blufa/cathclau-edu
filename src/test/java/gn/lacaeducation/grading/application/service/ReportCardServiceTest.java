@@ -42,6 +42,7 @@ class ReportCardServiceTest {
     @Mock gn.lacaeducation.grading.application.port.out.ClassSubjectQueryPort classSubjectQueryPort;
     @Mock HonorRollPdfGenerator honorRollGenerator;
     @Mock gn.lacaeducation.grading.application.port.out.ClassCentralizerPdfGenerator centralizerGenerator;
+    @Mock gn.lacaeducation.grading.application.port.out.ClassResultSheetPdfGenerator resultSheetGenerator;
     @Mock gn.lacaeducation.grading.application.port.in.AnnualReportCardUseCase annualReportCardUseCase;
     @InjectMocks ReportCardService service;
 
@@ -137,5 +138,42 @@ class ReportCardServiceTest {
 
         assertThat(rows).extracting(Row::rank).containsExactly(1, 1, 3);
         assertThat(rows).extracting(Row::exAequo).containsExactly(true, true, false);
+    }
+
+    @Test
+    void classResultSheetPdf_sortsByMerit_notAlphabetically() {
+        // §retour fondateur ("Le Principal") : contrairement au centralisateur (désormais
+        // alphabétique, voir classCentralizerPdf), la fiche de résultat reste classée par ordre de
+        // MÉRITE — rang 1 d'abord même si son nom vient après alphabétiquement.
+        gn.lacaeducation.grading.domain.AnnualReportCard best = gn.lacaeducation.grading.domain.AnnualReportCard.builder()
+                .studentId(10L).classId(5L).academicYearId(7L).overallAverage(BigDecimal.valueOf(16)).rank(1).build();
+        gn.lacaeducation.grading.domain.AnnualReportCard second = gn.lacaeducation.grading.domain.AnnualReportCard.builder()
+                .studentId(20L).classId(5L).academicYearId(7L).overallAverage(BigDecimal.valueOf(12)).rank(2).build();
+        // Volontairement renvoyés dans le désordre par le use case — la fiche de résultat doit les
+        // retrier par rang elle-même, jamais faire confiance à l'ordre reçu.
+        when(annualReportCardUseCase.findByClass(null, 5L, 7L)).thenReturn(List.of(second, best));
+        when(studentProvider.findStudent(10L)).thenReturn(Optional.of(student(10L, "Moussa", "Camara")));
+        when(studentProvider.findStudent(20L)).thenReturn(Optional.of(student(20L, "Awa", "Bah")));
+        when(academicsProvider.findClass(5L))
+                .thenReturn(Optional.of(new ClassPublicInfo(5L, "6ème A", "Collège", "NORMALE", null, null, "COLLEGE")));
+        when(academicsProvider.currentAcademicYearLabel(4L)).thenReturn(Optional.of("2026-2027"));
+        when(resultSheetGenerator.generate(any())).thenReturn(new byte[]{9});
+
+        byte[] pdf = service.classResultSheetPdf(5L, 7L);
+
+        assertThat(pdf).isEqualTo(new byte[]{9});
+        ArgumentCaptor<gn.lacaeducation.grading.application.port.out.ClassResultSheetPdfGenerator.ClassResultSheet> captor =
+                ArgumentCaptor.forClass(gn.lacaeducation.grading.application.port.out.ClassResultSheetPdfGenerator.ClassResultSheet.class);
+        verify(resultSheetGenerator).generate(captor.capture());
+        var sheet = captor.getValue();
+
+        assertThat(sheet.className()).isEqualTo("6ème A (Collège)");
+        assertThat(sheet.schoolYear()).isEqualTo("2026-2027");
+        assertThat(sheet.periodLabel()).isNull();
+        // "CAMARA Moussa" (rang 1) reste en premier malgré "BAH Awa" (rang 2) alphabétiquement avant.
+        assertThat(sheet.rows()).extracting(gn.lacaeducation.grading.application.port.out.ClassResultSheetPdfGenerator.ResultRow::studentName)
+                .containsExactly("CAMARA Moussa", "BAH Awa");
+        assertThat(sheet.rows()).extracting(gn.lacaeducation.grading.application.port.out.ClassResultSheetPdfGenerator.ResultRow::rank)
+                .containsExactly(1, 2);
     }
 }

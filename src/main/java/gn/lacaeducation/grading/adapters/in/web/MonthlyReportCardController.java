@@ -86,7 +86,7 @@ public class MonthlyReportCardController {
 
     @Operation(summary = "Centralisateur de classe (PDF) pour un mois : (ré)génère d'abord les "
             + "bulletins mensuels de la classe à partir des notes actuellement saisies, puis "
-            + "renvoie toutes les moyennes par matière, classées par rang.")
+            + "renvoie toutes les moyennes par matière, classées par ordre alphabétique.")
     // bulletin:generate (pas bulletin:read) : cet appel génère désormais aussi les bulletins
     // individuels (voir MonthlyReportCardService#classCentralizerPdf), jamais une simple lecture.
     @PreAuthorize("hasAuthority('bulletin:generate')")
@@ -97,6 +97,19 @@ public class MonthlyReportCardController {
                 .header(HttpHeaders.CONTENT_DISPOSITION,
                         "inline; filename=\"centralisateur-classe-" + classId + "-" + yearMonth + ".pdf\"")
                 .body(service.classCentralizerPdf(classId, YearMonth.parse(yearMonth)));
+    }
+
+    @Operation(summary = "Fiche de résultat de classe (PDF) pour un mois : N°, Matricule, Prénoms "
+            + "et Nom, Moyenne, Rang — classée par ordre de MÉRITE (contrairement au centralisateur, "
+            + "désormais alphabétique).")
+    @PreAuthorize("hasAuthority('bulletin:generate')")
+    @GetMapping("/class/{classId}/month/{yearMonth}/fiche-resultat/download")
+    public ResponseEntity<byte[]> classResultSheetPdfDownload(@PathVariable Long classId, @PathVariable String yearMonth) {
+        return ResponseEntity.ok()
+                .contentType(MediaType.APPLICATION_PDF)
+                .header(HttpHeaders.CONTENT_DISPOSITION,
+                        "inline; filename=\"fiche-resultat-classe-" + classId + "-" + yearMonth + ".pdf\"")
+                .body(service.classResultSheetPdf(classId, YearMonth.parse(yearMonth)));
     }
 
     @Operation(summary = "Planche de bulletins mensuels (PDF) : tous les bulletins déjà générés "
