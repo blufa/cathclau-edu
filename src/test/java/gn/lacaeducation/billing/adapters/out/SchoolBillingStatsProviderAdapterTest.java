@@ -89,6 +89,32 @@ class SchoolBillingStatsProviderAdapterTest {
     }
 
     @Test
+    void billingStats_cancelledInvoiceCreditedForward_stillCountsTheRealCashOnce() {
+        // §retour comptable réel, écart constaté sur le tableau de bord ("Encaissé") après un
+        // transfert de classe : l'ancienne facture (devenue CANCELLED) portait un vrai encaissement
+        // de 270 000, intégralement reporté en crédit sur la nouvelle facture. En excluant les
+        // factures CANCELLED du calcul ET en soustrayant le crédit reporté sur la nouvelle, cet
+        // argent disparaissait complètement du cumul (ni sur l'ancienne, exclue, ni sur la nouvelle,
+        // soustrait) — il doit au contraire compter EXACTEMENT une fois.
+        Invoice oldCancelled = Invoice.builder().totalAmount(new BigDecimal("270000"))
+                .paidAmount(new BigDecimal("270000")).remainingBalance(BigDecimal.ZERO)
+                .status(InvoiceStatus.CANCELLED).build();
+        Invoice newCredited = Invoice.builder().totalAmount(new BigDecimal("270000"))
+                .paidAmount(new BigDecimal("270000")).creditedAmount(new BigDecimal("270000"))
+                .remainingBalance(BigDecimal.ZERO).status(InvoiceStatus.PAID).build();
+        when(invoiceRepository.findByTenantId(9L)).thenReturn(List.of(oldCancelled, newCredited));
+
+        BillingStats s = adapter.billingStats(9L);
+
+        // Facturé/impayé : seule la facture active (270 000), l'ancienne n'est plus due.
+        assertThat(s.invoiced()).isEqualByComparingTo("270000");
+        // Encaissé : 270 000 + 270 000 payés, moins 270 000 de crédit reporté = 270 000 — jamais 0,
+        // jamais 540 000.
+        assertThat(s.collected()).isEqualByComparingTo("270000");
+        assertThat(s.outstanding()).isEqualByComparingTo("0");
+    }
+
+    @Test
     void billingStats_noInvoices_isZero() {
         when(invoiceRepository.findByTenantId(9L)).thenReturn(List.of());
         BillingStats s = adapter.billingStats(9L);

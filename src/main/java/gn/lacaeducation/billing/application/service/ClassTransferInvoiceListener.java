@@ -21,6 +21,7 @@ import org.springframework.transaction.annotation.Transactional;
 import java.math.BigDecimal;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 
 /**
@@ -82,15 +83,15 @@ public class ClassTransferInvoiceListener {
      * ajouté librement par le comptable — aucun risque de duplication à gérer ici.
      */
     private void reconcileEnrollmentFee(EnrollmentClassChangedEvent event) {
-        List<Long> oldEnrollmentFeeIds = java.util.stream.Stream.of(FeeType.ENROLLMENT, FeeType.RE_ENROLLMENT)
-                .flatMap(t -> schoolFeeRepository.findByClassIdAndType(event.oldClassId(), t).stream())
-                .map(SchoolFee::getId)
-                .toList();
+        Map<Long, FeeType> oldFeeIdToType = java.util.stream.Stream.of(FeeType.ENROLLMENT, FeeType.RE_ENROLLMENT)
+                .flatMap(t -> schoolFeeRepository.findByClassIdAndType(event.oldClassId(), t).stream()
+                        .map(f -> Map.entry(f.getId(), t)))
+                .collect(java.util.stream.Collectors.toMap(Map.Entry::getKey, Map.Entry::getValue, (a, b) -> a));
 
         List<Invoice> oldInvoices = invoiceUseCase.findByStudentId(event.studentId()).stream()
                 .filter(i -> i.getStatus() != InvoiceStatus.CANCELLED)
                 .filter(i -> event.academicYearId() == null || event.academicYearId().equals(i.getAcademicYearId()))
-                .filter(i -> i.getFeeId() != null && oldEnrollmentFeeIds.contains(i.getFeeId()))
+                .filter(i -> i.getFeeId() != null && oldFeeIdToType.containsKey(i.getFeeId()))
                 .toList();
 
         if (oldInvoices.isEmpty()) {
@@ -108,11 +109,18 @@ public class ClassTransferInvoiceListener {
         log.info("Transfert de classe : {} facture(s) d'inscription annulée(s) pour l'élève id={}, crédit à reporter={}",
                 oldInvoices.size(), event.studentId(), credit);
 
-        // Même repli REINSCRIPTION -> INSCRIPTION que EnrollmentInvoiceListener quand la nouvelle classe
-        // n'a qu'un seul frais d'inscription configuré, pas un distinct par type.
-        List<SchoolFee> newFees = schoolFeeRepository.findByClassIdAndType(event.newClassId(), FeeType.RE_ENROLLMENT);
+        // Même type de frais en priorité (Inscription -> Inscription, Réinscription -> Réinscription),
+        // repli sur l'autre type seulement si la nouvelle classe n'a pas celui-ci de configuré — sinon
+        // un crédit d'Inscription (souvent plus cher, premier élève inscrit) se retrouvait appliqué à
+        // une Réinscription moins chère de la nouvelle classe, créant un "remboursement" fantôme même
+        // quand les deux classes ont exactement le même tarif (§retour comptable réel : transfert
+        // entre deux sections A/B d'un même niveau, tarifs identiques, "remboursement" de 10 000 GNF
+        // signalé à chaque transfert).
+        FeeType usedType = oldFeeIdToType.getOrDefault(oldInvoices.get(0).getFeeId(), FeeType.ENROLLMENT);
+        FeeType fallbackType = usedType == FeeType.RE_ENROLLMENT ? FeeType.ENROLLMENT : FeeType.RE_ENROLLMENT;
+        List<SchoolFee> newFees = schoolFeeRepository.findByClassIdAndType(event.newClassId(), usedType);
         if (newFees.isEmpty()) {
-            newFees = schoolFeeRepository.findByClassIdAndType(event.newClassId(), FeeType.ENROLLMENT);
+            newFees = schoolFeeRepository.findByClassIdAndType(event.newClassId(), fallbackType);
         }
         if (newFees.isEmpty()) {
             log.warn("Transfert de classe : aucun frais d'inscription configuré pour la nouvelle classe id={} ; "

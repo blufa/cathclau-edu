@@ -45,15 +45,19 @@ class SchoolBillingStatsProviderAdapter implements SchoolBillingStatsProvider {
     @Override
     @Transactional(readOnly = true)
     public BillingStats billingStats(Long tenantId) {
-        return computeStats(excludeCancelled(invoiceRepository.findByTenantId(tenantId)));
+        return computeStats(invoiceRepository.findByTenantId(tenantId));
     }
 
     @Override
     @Transactional(readOnly = true)
     public RecoveryBreakdown recoveryBreakdown(Long tenantId, Long academicYearId, int topDebtorLimit) {
-        // Une facture CANCELLED (ex. mensualités d'une ancienne classe après un transfert) ne doit
-        // plus peser ni dans le facturé ni dans l'impayé — elle n'est plus due.
-        List<Invoice> invoices = excludeCancelled(invoiceRepository.findByTenantIdAndAcademicYearId(tenantId, academicYearId));
+        // Les factures CANCELLED (ex. mensualités d'une ancienne classe après un transfert) ne
+        // pèsent plus ni dans le facturé ni dans l'impayé — elles ne sont plus dues (filtré DANS
+        // computeStats désormais, voir son commentaire) — mais restent dans cette liste : l'argent
+        // réellement encaissé sur l'une d'elles avant son annulation doit continuer à compter dans
+        // "collected", sans quoi il disparaît purement et simplement du cumul (§retour comptable
+        // réel, écart constaté sur le tableau de bord après un transfert de classe).
+        List<Invoice> invoices = invoiceRepository.findByTenantIdAndAcademicYearId(tenantId, academicYearId);
         Map<Long, Long> feeIdToClassId = schoolFeeRepository.findByTenantId(tenantId).stream()
                 .filter(f -> f.getClassId() != null)
                 .collect(Collectors.toMap(SchoolFee::getId, SchoolFee::getClassId, (a, b) -> a));
@@ -202,22 +206,29 @@ class SchoolBillingStatsProviderAdapter implements SchoolBillingStatsProvider {
                 .orElse(null);
     }
 
+    /**
+     * {@code invoices} peut contenir des factures CANCELLED (ex. mensualités/inscription d'une
+     * ancienne classe après un transfert, voir {@code ClassTransferInvoiceListener}) — exclues du
+     * facturé/impayé (elles ne sont plus dues) mais JAMAIS de l'encaissé : §retour comptable réel,
+     * écart constaté sur le tableau de bord après un transfert de classe — l'argent réellement payé
+     * sur une facture devenue CANCELLED reste réellement encaissé, il ne doit jamais disparaître du
+     * cumul juste parce que la facture elle-même n'est plus due. {@code creditedAmount} (voir
+     * {@code Invoice#getCreditedAmount}) reste soustrait du total payé pour ne jamais compter deux
+     * fois le même argent (l'encaissement d'origine sur l'ancienne facture, ET son report automatique
+     * sur la nouvelle) — mais seule l'exclusion du facturé/impayé a changé ici, pas cette soustraction,
+     * déjà correcte.
+     */
     private BillingStats computeStats(List<Invoice> invoices) {
-        BigDecimal invoiced = sum(invoices, Invoice::getTotalAmount);
-        // §retour comptable, écart constaté en production (~5-6M GNF) : paidAmount inclut le crédit
-        // reporté d'un transfert de classe (creditedAmount, voir Invoice#getCreditedAmount) — un
-        // montant déjà compté comme "encaissé" sur l'ANCIENNE facture, jamais un nouvel encaissement.
-        // Sans cette soustraction, "Encaissé" additionnait deux fois le même argent (l'encaissement
-        // d'origine + le report automatique sur la nouvelle facture), gonflant le cumul réel sans
-        // qu'aucune somme supplémentaire n'ait réellement été reçue.
+        List<Invoice> active = invoices.stream().filter(i -> i.getStatus() != InvoiceStatus.CANCELLED).toList();
+        BigDecimal invoiced = sum(active, Invoice::getTotalAmount);
         BigDecimal collected = sum(invoices, Invoice::getPaidAmount).subtract(sum(invoices, Invoice::getCreditedAmount));
-        BigDecimal outstanding = sum(invoices, Invoice::getRemainingBalance);
+        BigDecimal outstanding = sum(active, Invoice::getRemainingBalance);
         BigDecimal recoveryRate = invoiced.signum() == 0 ? BigDecimal.ZERO
                 : collected.multiply(HUNDRED).divide(invoiced, 2, RoundingMode.HALF_UP);
-        long unpaidCount = invoices.stream()
+        long unpaidCount = active.stream()
                 .filter(i -> i.getStatus() == InvoiceStatus.UNPAID || i.getStatus() == InvoiceStatus.PARTIAL)
                 .count();
-        long paidCount = invoices.stream().filter(i -> i.getStatus() == InvoiceStatus.PAID).count();
+        long paidCount = active.stream().filter(i -> i.getStatus() == InvoiceStatus.PAID).count();
         return new BillingStats(invoiced, collected, outstanding, recoveryRate, unpaidCount, paidCount);
     }
 

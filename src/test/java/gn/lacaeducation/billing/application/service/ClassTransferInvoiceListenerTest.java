@@ -208,7 +208,6 @@ class ClassTransferInvoiceListenerTest {
         when(invoiceUseCase.findByStudentId(7L)).thenReturn(List.of(enrollmentInvoice));
 
         SchoolFee newEnrollmentFee = SchoolFee.builder().id(32L).tenantId(10L).classId(21L).type(FeeType.ENROLLMENT).amount(new BigDecimal("200000")).build();
-        when(schoolFeeRepository.findByClassIdAndType(21L, FeeType.RE_ENROLLMENT)).thenReturn(List.of());
         when(schoolFeeRepository.findByClassIdAndType(21L, FeeType.ENROLLMENT)).thenReturn(List.of(newEnrollmentFee));
         when(invoiceUseCase.existsByStudentIdAndFeeId(7L, 32L)).thenReturn(false);
 
@@ -223,6 +222,43 @@ class ClassTransferInvoiceListenerTest {
         // reliquat de 50 000 part en surplus à rembourser (frais d'inscription moins cher en 7ème).
         verify(invoiceUseCase).applyCredit(eq(400L), eq(new BigDecimal("200000")), anyString());
         verify(classTransferRefundUseCase).record(eq(10L), eq(7L), eq(20L), eq(21L), eq(new BigDecimal("50000")), anyString());
+    }
+
+    /**
+     * §retour comptable réel, cas observé en production : transfert entre deux sections A/B d'un
+     * même niveau, EXACTEMENT les mêmes tarifs d'inscription/réinscription des deux côtés — avant ce
+     * correctif, le crédit (sourcé d'une facture Inscription) était reporté sur la Réinscription de
+     * la nouvelle classe (moins chère, 60 000 au lieu de 70 000) parce que celle-ci était cherchée en
+     * premier systématiquement, créant un "remboursement" fantôme de 10 000 GNF même quand aucun
+     * prix n'a réellement changé. Doit maintenant correspondre Inscription -> Inscription.
+     */
+    @Test
+    void sameFeeScheduleBothClasses_matchesSameFeeTypeAndNeverFlagsPhantomSurplus() {
+        when(schoolFeeRepository.findByClassIdAndType(20L, FeeType.MONTHLY)).thenReturn(List.of());
+        SchoolFee oldEnrollmentFee = SchoolFee.builder().id(31L).tenantId(10L).classId(20L).type(FeeType.ENROLLMENT).build();
+        when(schoolFeeRepository.findByClassIdAndType(20L, FeeType.ENROLLMENT)).thenReturn(List.of(oldEnrollmentFee));
+        when(schoolFeeRepository.findByClassIdAndType(20L, FeeType.RE_ENROLLMENT)).thenReturn(List.of());
+
+        Invoice enrollmentInvoice = Invoice.builder().id(301L).reference("REF-INS").studentId(7L).feeId(31L).academicYearId(99L)
+                .status(InvoiceStatus.PAID).totalAmount(new BigDecimal("70000")).paidAmount(new BigDecimal("70000")).build();
+        when(invoiceUseCase.findByStudentId(7L)).thenReturn(List.of(enrollmentInvoice));
+
+        // La nouvelle classe a les DEUX types configurés (comme la plupart des classes réelles) —
+        // le crédit venant d'Inscription doit matcher Inscription, jamais Réinscription même si elle
+        // est moins chère.
+        SchoolFee newEnrollmentFee = SchoolFee.builder().id(32L).tenantId(10L).classId(21L).type(FeeType.ENROLLMENT).amount(new BigDecimal("70000")).build();
+        when(schoolFeeRepository.findByClassIdAndType(21L, FeeType.ENROLLMENT)).thenReturn(List.of(newEnrollmentFee));
+        when(invoiceUseCase.existsByStudentIdAndFeeId(7L, 32L)).thenReturn(false);
+
+        Invoice newInvoice = Invoice.builder().id(400L).totalAmount(new BigDecimal("70000")).remainingBalance(new BigDecimal("70000")).build();
+        when(invoiceUseCase.create(new InvoiceUseCase.CreateInvoiceCommand(10L, 7L, 32L, null, new BigDecimal("70000"), 99L)))
+                .thenReturn(newInvoice);
+
+        listener.onEnrollmentClassChanged(event);
+
+        verify(invoiceUseCase).applyCredit(eq(400L), eq(new BigDecimal("70000")), anyString());
+        verify(classTransferRefundUseCase, never()).record(any(), any(), any(), any(), any(), any());
+        verify(schoolFeeRepository, never()).findByClassIdAndType(21L, FeeType.RE_ENROLLMENT);
     }
 
     /** Pas de frais d'inscription configuré du tout pour la nouvelle classe : le crédit entier part en surplus. */
