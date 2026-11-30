@@ -960,6 +960,85 @@ class PayrollServiceTest {
         assertThat(result.getNetSalary()).isEqualByComparingTo("485000");
     }
 
+    /** §retour comptable (secondaire, novembre 2026, ex. Aboubacar BANGOURA) : une fiche DRAFT à 0 GNF
+     * a déjà été générée depuis des séances réalisées — toujours incomplètes tant que le cahier de
+     * textes n'est pas totalement renseigné. Le comptable ne doit jamais avoir à calculer lui-même
+     * "combien d'heures il reste à ajouter" : avec {@code ignoreRealizedHours=true}, cette fiche DRAFT
+     * est purement et simplement supprimée puis remplacée par une fiche neuve, calculée UNIQUEMENT
+     * depuis les heures saisies ici. */
+    @Test
+    void generateFromManualHours_ignoreRealizedHours_discardsExistingDraftThenRegeneratesFromManualHoursOnly() {
+        Long teacherId = 67L;
+        Payslip staleDraft = Payslip.builder().id(70L).tenantId(1L).employeeType(EmployeeType.TEACHER)
+                .teacherId(teacherId).periodLabel("Novembre 2026")
+                .status(gn.lacaeducation.payroll.domain.PayslipStatus.DRAFT).baseSalary(BigDecimal.ZERO).build();
+        when(payslipRepo.findByTenantIdAndTeacherId(1L, teacherId)).thenReturn(List.of(staleDraft));
+        when(compRepo.findByTeacherId(teacherId)).thenReturn(Optional.of(
+                TeacherCompensation.builder().teacherId(teacherId).payMode(PayMode.HOURLY)
+                        .hourlyRateNormal(new BigDecimal("20000")).hourlyRateExam(new BigDecimal("21000"))
+                        .fixedSalary(BigDecimal.ZERO).build()));
+        when(payslipRepo.existsByTenantIdAndTeacherIdAndPeriodLabelAndEmployeeType(
+                1L, teacherId, "Novembre 2026", EmployeeType.TEACHER)).thenReturn(false);
+        when(salaryAdvanceUseCase.applyDeduction(eq(1L), eq(teacherId), eq(EmployeeType.TEACHER), any()))
+                .thenReturn(new SalaryAdvanceUseCase.AdvanceDeductionResult(BigDecimal.ZERO, null));
+        when(workProvider.monthlyWork(eq(teacherId), eq(2026), eq(11)))
+                .thenReturn(new TeacherWorkProvider.MonthlyWork(0, 0, 0, 0, 0, 0L, 0L));
+
+        AtomicReference<Payslip> saved = new AtomicReference<>();
+        when(payslipRepo.save(any())).thenAnswer(i -> {
+            Payslip p = i.getArgument(0);
+            if (p.getId() == null) p.setId(99L);
+            saved.set(p);
+            return p;
+        });
+        when(payslipRepo.findById(99L)).thenAnswer(i -> Optional.of(saved.get()));
+        when(lineRepo.findByPayslipId(99L)).thenReturn(List.of());
+
+        Payslip result = payrollService.generateFromManualHours(1L, teacherId, "Aboubacar BANGOURA", 2026, 11,
+                null, null, null, 20 * 60, 0, true);
+
+        verify(payslipRepo).deleteById(70L);
+        // 20h × 20 000 GNF = 400 000.
+        assertThat(result.getBaseSalary()).isEqualByComparingTo("400000");
+    }
+
+    /** Sans le booléen (comportement par défaut, ex. génération normale) : ne supprime rien, le refus
+     * de doublon reste en place — protège contre un double-clic silencieux. */
+    @Test
+    void generateFromManualHours_withoutIgnoreFlag_doesNotDiscardAndStillThrowsOnDuplicate() {
+        when(payslipRepo.existsByTenantIdAndTeacherIdAndPeriodLabelAndEmployeeType(
+                1L, 67L, "Novembre 2026", EmployeeType.TEACHER)).thenReturn(true);
+
+        assertThatThrownBy(() -> payrollService.generateFromManualHours(1L, 67L, "Aboubacar BANGOURA", 2026, 11,
+                null, null, null, 20 * 60, 0, false))
+                .isInstanceOf(gn.lacaeducation.common.ConflictException.class);
+
+        verify(payslipRepo, never()).findByTenantIdAndTeacherId(any(), any());
+        verify(payslipRepo, never()).deleteById(any());
+    }
+
+    /** Garde-fou essentiel : {@code ignoreRealizedHours} ne doit JAMAIS supprimer une fiche déjà
+     * VALIDÉE ou PAYÉE, même si elle correspond à la même période — seule une fiche DRAFT (jamais
+     * figée) peut être ainsi remplacée. */
+    @Test
+    void generateFromManualHours_ignoreRealizedHours_neverDiscardsValidatedOrPaidPayslip() {
+        Long teacherId = 67L;
+        Payslip validated = Payslip.builder().id(70L).tenantId(1L).employeeType(EmployeeType.TEACHER)
+                .teacherId(teacherId).periodLabel("Novembre 2026")
+                .status(gn.lacaeducation.payroll.domain.PayslipStatus.VALIDATED)
+                .baseSalary(new BigDecimal("300000")).build();
+        when(payslipRepo.findByTenantIdAndTeacherId(1L, teacherId)).thenReturn(List.of(validated));
+        when(compRepo.findByTeacherId(teacherId)).thenReturn(Optional.empty());
+        when(payslipRepo.existsByTenantIdAndTeacherIdAndPeriodLabelAndEmployeeType(
+                1L, teacherId, "Novembre 2026", EmployeeType.TEACHER)).thenReturn(true);
+
+        assertThatThrownBy(() -> payrollService.generateFromManualHours(1L, teacherId, "Aboubacar BANGOURA", 2026, 11,
+                null, null, null, 20 * 60, 0, true))
+                .isInstanceOf(gn.lacaeducation.common.ConflictException.class);
+
+        verify(payslipRepo, never()).deleteById(any());
+    }
+
     /** §retour comptable (secondaire, novembre 2026) : "le principal programme une partie des séances
      * et les marque réalisées, le reste n'est pas encore programmé — le comptable saisit alors les
      * heures manquantes manuellement, mais les retenues ne suivent pas." Ici simulé : une fiche déjà

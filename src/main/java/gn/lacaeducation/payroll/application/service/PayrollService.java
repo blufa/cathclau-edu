@@ -365,10 +365,19 @@ public class PayrollService {
      * l'enseignant ({@link TeacherCompensation}), jamais saisi manuellement : seules les heures sont
      * une saisie de secours quand le cahier de textes est vide, le calcul du montant reste automatique
      * et cohérent avec {@link #computeMonthlyPay}.
+     *
+     * <p>{@code ignoreRealizedHours} (§retour comptable, séances programmées au fur et à mesure mais
+     * jamais toutes d'un coup) : quand une fiche DRAFT existe déjà pour cette période — générée depuis
+     * des séances réalisées forcément INCOMPLÈTES tant que le cahier de textes n'est pas totalement
+     * renseigné — elle est supprimée et remplacée par une fiche neuve calculée UNIQUEMENT depuis les
+     * heures saisies ici. Le comptable n'a jamais à calculer lui-même "combien d'heures il reste à
+     * ajouter" ; sans ce booléen, le comportement reste inchangé (refus de doublon, voir
+     * {@link #generate}).</p>
      */
     public Payslip generateFromManualHours(Long tenantId, Long teacherId, String teacherName, int year, int month,
                                            Long structureId, String teacherPhone, String bankAccount,
-                                           int manualNormalMinutes, int manualExamMinutes) {
+                                           int manualNormalMinutes, int manualExamMinutes,
+                                           boolean ignoreRealizedHours) {
         TeacherCompensation comp = compRepo.findByTeacherId(teacherId).orElse(null);
         PayMode mode = comp != null && comp.getPayMode() != null ? comp.getPayMode() : PayMode.HOURLY;
         BigDecimal rateNormal = comp != null && comp.getHourlyRateNormal() != null ? comp.getHourlyRateNormal() : BigDecimal.ZERO;
@@ -389,9 +398,23 @@ public class PayrollService {
                 Math.max(0, manualNormalMinutes) / 60, Math.max(0, manualNormalMinutes) % 60,
                 Math.max(0, manualExamMinutes) / 60, Math.max(0, manualExamMinutes) % 60,
                 mode == PayMode.FIXED ? " + salaire fixe" : "");
+        if (ignoreRealizedHours) {
+            discardExistingDraft(tenantId, teacherId, periodLabel, gn.lacaeducation.payroll.domain.EmployeeType.TEACHER);
+        }
         return generate(new GenerateCommand(tenantId, gn.lacaeducation.payroll.domain.EmployeeType.TEACHER,
                 teacherId, teacherName, periodLabel, from, to,
                 gross, structureId, notes, null, null, null, null, null, teacherPhone, bankAccount));
+    }
+
+    /** Supprime la fiche DRAFT déjà générée pour ce salarié/cette période (si elle existe) — jamais une
+     * fiche VALIDÉE/PAYÉE, qui reste intouchable (voir {@code generateFromManualHours}). */
+    private void discardExistingDraft(Long tenantId, Long teacherId, String periodLabel,
+                                      gn.lacaeducation.payroll.domain.EmployeeType type) {
+        payslipRepo.findByTenantIdAndTeacherId(tenantId, teacherId).stream()
+                .filter(p -> p.getEmployeeType() == type && periodLabel.equals(p.getPeriodLabel())
+                        && p.getStatus() == PayslipStatus.DRAFT)
+                .findFirst()
+                .ifPresent(p -> payslipRepo.deleteById(p.getId()));
     }
 
     // ── Calcul automatique par typologie de classe, depuis l'emploi du temps validé (§6) ──────
