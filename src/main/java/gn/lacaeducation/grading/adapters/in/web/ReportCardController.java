@@ -131,7 +131,7 @@ public class ReportCardController {
                 .body(useCase.honorRollPdf(periodId));
     }
 
-    @Operation(summary = "Centralisateur de classe (PDF) : une ligne par élève, moyennes générales mensuelles par semestre puis bilan annuel")
+    @Operation(summary = "Centralisateur de classe (PDF) : une ligne par élève, moyennes générales mensuelles par semestre puis bilan annuel, classé par ordre alphabétique")
     @PreAuthorize("hasAuthority('bulletin:read')")
     @GetMapping("/class/{classId}/year/{academicYearId}/centralisateur/download")
     public ResponseEntity<byte[]> centralizerDownload(@PathVariable Long classId, @PathVariable Long academicYearId) {
@@ -140,6 +140,18 @@ public class ReportCardController {
                 .header(org.springframework.http.HttpHeaders.CONTENT_DISPOSITION,
                         "inline; filename=\"centralisateur-classe-" + classId + "-annee-" + academicYearId + ".pdf\"")
                 .body(useCase.classCentralizerPdf(classId, academicYearId));
+    }
+
+    @Operation(summary = "Fiche de résultat de classe (PDF) : N°, Matricule, Prénoms et Nom, Moyenne, "
+            + "Rang — classée par ordre de MÉRITE (contrairement au centralisateur, désormais alphabétique)")
+    @PreAuthorize("hasAuthority('bulletin:read')")
+    @GetMapping("/class/{classId}/year/{academicYearId}/fiche-resultat/download")
+    public ResponseEntity<byte[]> resultSheetDownload(@PathVariable Long classId, @PathVariable Long academicYearId) {
+        return ResponseEntity.ok()
+                .contentType(org.springframework.http.MediaType.APPLICATION_PDF)
+                .header(org.springframework.http.HttpHeaders.CONTENT_DISPOSITION,
+                        "inline; filename=\"fiche-resultat-classe-" + classId + "-annee-" + academicYearId + ".pdf\"")
+                .body(useCase.classResultSheetPdf(classId, academicYearId));
     }
 
     @Operation(summary = "Consulter le bulletin d'un élève pour une période donnée")

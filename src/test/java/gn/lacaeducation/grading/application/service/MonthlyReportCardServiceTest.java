@@ -52,6 +52,7 @@ class MonthlyReportCardServiceTest {
     @Mock StudentDataProvider studentDataProvider;
     @Mock MonthlyReportCardPdfGenerator pdfGenerator;
     @Mock MonthlyClassCentralizerPdfGenerator centralizerGenerator;
+    @Mock gn.lacaeducation.grading.application.port.out.ClassResultSheetPdfGenerator resultSheetGenerator;
     @Mock gn.lacaeducation.grading.application.port.out.PdfMergerPort pdfMerger;
     @InjectMocks MonthlyReportCardService service;
 
@@ -253,23 +254,26 @@ class MonthlyReportCardServiceTest {
     }
 
     @Test
-    void classCentralizerPdf_buildsSubjectColumnsAndRowsSortedByRank_noNewComputation() {
+    void classCentralizerPdf_buildsSubjectColumnsAndRowsSortedAlphabetically_noNewComputation() {
         Long classId = 1L;
+        // Rang 1 = Camara (meilleure moyenne), rang 2 = Bah — volontairement l'INVERSE de l'ordre
+        // alphabétique, pour prouver que le tri est bien par nom, pas par mérite (§retour fondateur,
+        // "Le Principal" : "pas de classement par ordre de mérite, mais plutôt par ordre
+        // alphabétique" — le rang par mérite reste affiché dans sa propre colonne, voir
+        // classResultSheetPdf pour le document trié par mérite).
         MonthlyReportCard first = MonthlyReportCard.builder().id(50L).tenantId(9L).studentId(10L).classId(classId)
                 .yearMonth(MONTH).overallAverage(BigDecimal.valueOf(16)).rank(1).build();
         MonthlyReportCard second = MonthlyReportCard.builder().id(51L).tenantId(9L).studentId(20L).classId(classId)
                 .yearMonth(MONTH).overallAverage(BigDecimal.valueOf(12)).rank(2).build();
-        // Volontairement renvoyés dans le désordre par le repository — le centralisateur doit les
-        // retrier par rang, jamais faire confiance à l'ordre du repository.
-        when(monthlyReportCardRepository.findByClassIdAndYearMonth(classId, MONTH)).thenReturn(List.of(second, first));
+        when(monthlyReportCardRepository.findByClassIdAndYearMonth(classId, MONTH)).thenReturn(List.of(first, second));
         when(academicsDataProvider.subjectLabels(any())).thenReturn(java.util.Map.of(100L, "Mathématiques"));
         when(academicsDataProvider.findClass(classId))
                 .thenReturn(Optional.of(new ClassPublicInfo(classId, "6ème A", "Collège", "NORMALE", null, null, "COLLEGE")));
         when(academicsDataProvider.currentAcademicYearLabel(9L)).thenReturn(Optional.of("2026-2027"));
         when(studentDataProvider.findStudent(10L)).thenReturn(Optional.of(
-                new StudentPublicInfo(10L, 9L, "Awa", "Bah", null, null, "MAT-1", null, null, null, null)));
+                new StudentPublicInfo(10L, 9L, "Moussa", "Camara", null, null, "MAT-2", null, null, null, null)));
         when(studentDataProvider.findStudent(20L)).thenReturn(Optional.of(
-                new StudentPublicInfo(20L, 9L, "Moussa", "Camara", null, null, "MAT-2", null, null, null, null)));
+                new StudentPublicInfo(20L, 9L, "Awa", "Bah", null, null, "MAT-1", null, null, null, null)));
         // Coefficient et matières pris sur les lignes réellement générées (jamais une relecture de
         // classSubjectQueryPort, qui peut avoir changé ou être incomplète depuis la génération) — note
         // 15 × coef 3 = 45 stocké en interne, mais ré-affichée normalisée (÷3) dans le centralisateur,
@@ -298,13 +302,16 @@ class MonthlyReportCardServiceTest {
         assertThat(data.subjects().get(0).coefficient()).isEqualByComparingTo("3");
 
         // Jamais de nouveau calcul de moyenne/rang : les valeurs des MonthlyReportCard existants sont
-        // reprises telles quelles, et l'ordre suit le rang (1 avant 2), pas l'ordre du repository.
+        // reprises telles quelles, mais l'ORDRE DES LIGNES suit l'alphabet (BAH avant CAMARA), pas le
+        // rang (qui donnerait CAMARA avant BAH).
         assertThat(data.rows()).extracting(gn.lacaeducation.grading.application.port.out.MonthlyClassCentralizerPdfGenerator.MonthlyStudentBlock::studentId)
-                .containsExactly(10L, 20L);
+                .containsExactly(20L, 10L);
         assertThat(data.rows().get(0).studentName()).isEqualTo("BAH Awa");
-        assertThat(data.rows().get(0).overallAverage()).isEqualByComparingTo("16");
-        assertThat(data.rows().get(0).rank()).isEqualTo(1);
-        assertThat(data.rows().get(0).averageBySubject().get(100L)).isEqualByComparingTo("15");
+        assertThat(data.rows().get(0).overallAverage()).isEqualByComparingTo("12");
+        assertThat(data.rows().get(0).rank()).isEqualTo(2);
+        assertThat(data.rows().get(1).studentName()).isEqualTo("CAMARA Moussa");
+        assertThat(data.rows().get(1).rank()).isEqualTo(1);
+        assertThat(data.rows().get(1).averageBySubject().get(100L)).isEqualByComparingTo("15");
         verify(monthlyReportCardRepository, never()).save(any());
     }
 
@@ -328,6 +335,44 @@ class MonthlyReportCardServiceTest {
         assertThat(data.rows()).hasSize(1);
         assertThat(data.rows().get(0).studentName()).isEqualTo("Élève #30");
         assertThat(data.rows().get(0).averageBySubject()).isEmpty();
+    }
+
+    @Test
+    void classResultSheetPdf_sortsByMerit_notAlphabetically() {
+        // §retour fondateur ("Le Principal") : contrairement au centralisateur (désormais
+        // alphabétique), la fiche de résultat du mois reste classée par ordre de MÉRITE.
+        Long classId = 1L;
+        MonthlyReportCard best = MonthlyReportCard.builder().id(50L).tenantId(9L).studentId(10L).classId(classId)
+                .yearMonth(MONTH).overallAverage(BigDecimal.valueOf(16)).rank(1).build();
+        MonthlyReportCard second = MonthlyReportCard.builder().id(51L).tenantId(9L).studentId(20L).classId(classId)
+                .yearMonth(MONTH).overallAverage(BigDecimal.valueOf(12)).rank(2).build();
+        // Volontairement renvoyés dans le désordre par le repository — la fiche doit les retrier
+        // par rang elle-même, jamais faire confiance à l'ordre reçu.
+        when(monthlyReportCardRepository.findByClassIdAndYearMonth(classId, MONTH)).thenReturn(List.of(second, best));
+        when(academicsDataProvider.findClass(classId))
+                .thenReturn(Optional.of(new ClassPublicInfo(classId, "6ème A", "Collège", "NORMALE", null, null, "COLLEGE")));
+        when(academicsDataProvider.currentAcademicYearLabel(9L)).thenReturn(Optional.of("2026-2027"));
+        when(studentDataProvider.findStudent(10L)).thenReturn(Optional.of(
+                new StudentPublicInfo(10L, 9L, "Moussa", "Camara", null, null, "MAT-2", null, null, null, null)));
+        when(studentDataProvider.findStudent(20L)).thenReturn(Optional.of(
+                new StudentPublicInfo(20L, 9L, "Awa", "Bah", null, null, "MAT-1", null, null, null, null)));
+        when(resultSheetGenerator.generate(any())).thenReturn(new byte[]{9});
+
+        byte[] pdf = service.classResultSheetPdf(classId, MONTH);
+
+        assertThat(pdf).isEqualTo(new byte[]{9});
+        ArgumentCaptor<gn.lacaeducation.grading.application.port.out.ClassResultSheetPdfGenerator.ClassResultSheet> captor =
+                ArgumentCaptor.forClass(gn.lacaeducation.grading.application.port.out.ClassResultSheetPdfGenerator.ClassResultSheet.class);
+        verify(resultSheetGenerator).generate(captor.capture());
+        var sheet = captor.getValue();
+
+        assertThat(sheet.className()).isEqualTo("6ème A (Collège)");
+        assertThat(sheet.periodLabel()).isEqualTo("Novembre 2026");
+        // "CAMARA Moussa" (rang 1) reste en premier malgré "BAH Awa" alphabétiquement avant.
+        assertThat(sheet.rows()).extracting(gn.lacaeducation.grading.application.port.out.ClassResultSheetPdfGenerator.ResultRow::studentName)
+                .containsExactly("CAMARA Moussa", "BAH Awa");
+        assertThat(sheet.rows()).extracting(gn.lacaeducation.grading.application.port.out.ClassResultSheetPdfGenerator.ResultRow::rank)
+                .containsExactly(1, 2);
     }
 
     @Test
