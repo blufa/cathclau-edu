@@ -80,37 +80,45 @@ class SchoolPayrollStatsProviderAdapter implements SchoolPayrollStatsProvider {
                         a.getEmployeeType() == EmployeeType.TEACHER ? resolveClassName(a.getTeacherId()) : null,
                         a.getGrantedAt().toLocalDate(), a.getAmount()))
                 .toList();
-        // §retour comptable, écart constaté en production ("je ne sais pas d'où vient cet écart") : CE
-        // cumul se basait sur une masse salariale THÉORIQUE (teacherPayrollMass — heures projetées depuis
-        // l'emploi du temps, salaire de base configuré pour le personnel), jamais rapprochable des sommes
-        // RÉELLEMENT décaissées affichées juste à côté sur "Cumul payé pour la paie". Désormais basé,
-        // comme demandé ("sur les heures réalisées, l'heure qui a été payée"), sur les MÊMES fiches de
-        // paie PAID que actualPaidSalariesTotal — les deux cumuls se rapprochent enfin exactement
-        // (total ci-dessous == actualPaidSalariesTotal + advancesTotal).
-        ActualPaidBreakdown paid = actualPaidBreakdown(tenantId, year, month);
-        BigDecimal total = paid.total().add(advancesTotal);
+        // §retour comptable : "l'état financier doit tout afficher, même si rien n'a été payé
+        // d'abord, c'est juste pour savoir combien doit sortir de la caisse ce mois" — la
+        // répartition Maternelle/Primaire/Secondaire/Personnel ci-dessous représente désormais la
+        // masse salariale DUE ce mois (fiches VALIDÉES ou PAYÉES, jamais les brouillons encore
+        // modifiables), peu importe si elle est déjà payée ou pas — un outil de prévision, pas un
+        // compteur de caisse. "Encaissé net" (calculé côté frontend à partir de
+        // actualPaidSalariesTotal ci-dessous) continue lui de ne soustraire QUE ce qui est
+        // RÉELLEMENT déjà payé — sinon il serait gonflé par de la paie encore due mais pas sortie,
+        // l'écart exact (~7M GNF) signalé par le comptable en novembre quand 8 fiches d'enseignants
+        // validées n'avaient pas encore été marquées payées.
+        YearMonth target = YearMonth.of(year, month);
+        List<Payslip> allPayslips = payslipRepository.findByTenantId(tenantId);
+        PayrollBreakdown due = payrollBreakdown(allPayslips.stream()
+                .filter(p -> p.getStatus() != gn.lacaeducation.payroll.domain.PayslipStatus.DRAFT)
+                .filter(p -> p.getPeriodStart() != null && YearMonth.from(p.getPeriodStart()).equals(target))
+                .toList());
+        PayrollBreakdown paid = payrollBreakdown(allPayslips.stream()
+                .filter(p -> p.getStatus() == gn.lacaeducation.payroll.domain.PayslipStatus.PAID)
+                .filter(p -> p.getPaidAt() != null && YearMonth.from(p.getPaidAt()).equals(target))
+                .toList());
+        BigDecimal total = due.total().add(advancesTotal);
         BigDecimal collectedTotal = collectionStatsProvider.collectedTotal(tenantId, year, month);
-        return new MonthlyFinancialSummary(paid.maternelle(), paid.primary(), paid.secondary(),
-                paid.staff(), advancesTotal, total, paid.total(), collectedTotal, advanceDetails);
+        return new MonthlyFinancialSummary(due.maternelle(), due.primary(), due.secondary(),
+                due.staff(), advancesTotal, total, paid.total(), collectedTotal, advanceDetails);
     }
 
-    private record ActualPaidBreakdown(BigDecimal maternelle, BigDecimal primary, BigDecimal secondary,
-                                        BigDecimal staff, BigDecimal total) {}
+    private record PayrollBreakdown(BigDecimal maternelle, BigDecimal primary, BigDecimal secondary,
+                                     BigDecimal staff, BigDecimal total) {}
 
-    /** Répartition RÉELLE (Maternelle/Primaire/Secondaire/Personnel) des fiches de paie au statut PAID
-     * dont {@code paidAt} tombe dans le mois demandé — jamais une masse théorique projetée. Le cycle
-     * d'un enseignant est résolu comme partout ailleurs (§{@link PayrollService#resolveTeacherCycles},
-     * niveaux enseignés déclarés, pas les classes/matières assignées). */
-    private ActualPaidBreakdown actualPaidBreakdown(Long tenantId, int year, int month) {
-        YearMonth target = YearMonth.of(year, month);
-        List<Payslip> paidThisMonth = payslipRepository.findByTenantIdAndStatus(tenantId, gn.lacaeducation.payroll.domain.PayslipStatus.PAID)
-                .stream()
-                .filter(p -> p.getPaidAt() != null && YearMonth.from(p.getPaidAt()).equals(target))
-                .toList();
-        List<Payslip> teacherPayslips = paidThisMonth.stream()
+    /** Répartition (Maternelle/Primaire/Secondaire/Personnel) d'un lot de fiches de paie déjà
+     * filtré par l'appelant (dû ce mois, ou réellement payé ce mois — voir les deux usages dans
+     * {@link #monthlyFinancialSummary}). Le cycle d'un enseignant est résolu comme partout ailleurs
+     * (§{@link PayrollService#resolveTeacherCycles}, niveaux enseignés déclarés, pas les
+     * classes/matières assignées). */
+    private PayrollBreakdown payrollBreakdown(List<Payslip> payslips) {
+        List<Payslip> teacherPayslips = payslips.stream()
                 .filter(p -> p.getEmployeeType() == EmployeeType.TEACHER)
                 .toList();
-        BigDecimal staff = paidThisMonth.stream()
+        BigDecimal staff = payslips.stream()
                 .filter(p -> p.getEmployeeType() != EmployeeType.TEACHER)
                 .map(Payslip::getNetSalary).filter(Objects::nonNull)
                 .reduce(BigDecimal.ZERO, BigDecimal::add);
@@ -126,7 +134,7 @@ class SchoolPayrollStatsProviderAdapter implements SchoolPayrollStatsProvider {
                 default -> secondary = secondary.add(net);
             }
         }
-        return new ActualPaidBreakdown(maternelle, primary, secondary, staff,
+        return new PayrollBreakdown(maternelle, primary, secondary, staff,
                 maternelle.add(primary).add(secondary).add(staff));
     }
 
