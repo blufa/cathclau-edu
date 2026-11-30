@@ -25,6 +25,9 @@ public interface ReportCardUseCase {
      * semestre puis bilan annuel (moyenne, rang, mention, décision) — portée = année scolaire entière
      * (les deux semestres), pas une seule période. */
     byte[] classCentralizerPdf(Long classId, Long academicYearId);
+    /** Fiche de résultat de classe (PDF) : N°, Matricule, Prénoms et Nom, Moyenne, Rang — classée
+     * par ordre de MÉRITE, contrairement au centralisateur (désormais alphabétique). */
+    byte[] classResultSheetPdf(Long classId, Long academicYearId);
     /** Génère et renvoie les octets du PDF du bulletin (pour affichage direct, sans Cloudinary). */
     byte[] pdfBytes(Long id);
     void generatePdfAsync(Long id);

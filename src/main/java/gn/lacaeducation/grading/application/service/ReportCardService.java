@@ -38,6 +38,7 @@ public class ReportCardService implements ReportCardUseCase {
     private final gn.lacaeducation.grading.application.port.out.ClassSubjectQueryPort classSubjectQueryPort;
     private final gn.lacaeducation.grading.application.port.out.HonorRollPdfGenerator honorRollGenerator;
     private final gn.lacaeducation.grading.application.port.out.ClassCentralizerPdfGenerator centralizerGenerator;
+    private final gn.lacaeducation.grading.application.port.out.ClassResultSheetPdfGenerator resultSheetGenerator;
     private final gn.lacaeducation.grading.application.port.in.AnnualReportCardUseCase annualReportCardUseCase;
 
     @Override
@@ -200,11 +201,17 @@ public class ReportCardService implements ReportCardUseCase {
 
         String levelLabel = academicsProvider.findClass(classId).map(c -> c.levelLabel()).orElse(null);
 
+        // §retour fondateur ("Le Principal") : le centralisateur (mensuel comme semestriel/annuel)
+        // classe désormais par ordre ALPHABÉTIQUE, plus par ordre de mérite — le rang par mérite
+        // reste affiché dans sa propre colonne (inchangé), seul l'ORDRE DES LIGNES change. Le
+        // classement par mérite reste disponible à part, sur la nouvelle "fiche de résultat"
+        // (voir ReportCardService#classResultSheetPdf).
         List<gn.lacaeducation.grading.application.port.out.ClassCentralizerPdfGenerator.StudentBlock> rows =
                 annualCards.stream()
-                        .sorted(java.util.Comparator.comparing((gn.lacaeducation.grading.domain.AnnualReportCard c) ->
-                                c.getRank() == null ? Integer.MAX_VALUE : c.getRank()))
                         .map(card -> toStudentBlock(card, levelLabel))
+                        .sorted(java.util.Comparator.comparing(
+                                gn.lacaeducation.grading.application.port.out.ClassCentralizerPdfGenerator.StudentBlock::studentName,
+                                java.util.Comparator.nullsLast(String::compareToIgnoreCase)))
                         .toList();
 
         String className = academicsProvider.findClass(classId)
@@ -214,6 +221,42 @@ public class ReportCardService implements ReportCardUseCase {
 
         return centralizerGenerator.generate(new gn.lacaeducation.grading.application.port.out.ClassCentralizerPdfGenerator.Centralizer(
                 tenantId, className, levelLabel, schoolYear, subjects, rows));
+    }
+
+    /** Fiche de résultat de classe annuelle (§retour fondateur, "Le Principal") : N°, Matricule,
+     * Prénoms et Nom, Moyenne, Rang — classée par ordre de MÉRITE, contrairement au centralisateur
+     * (désormais alphabétique, voir {@link #classCentralizerPdf}). Pas de période mensuelle à
+     * afficher (l'année scolaire seule suffit). */
+    @Override
+    @Transactional(readOnly = true)
+    public byte[] classResultSheetPdf(Long classId, Long academicYearId) {
+        List<gn.lacaeducation.grading.domain.AnnualReportCard> annualCards =
+                annualReportCardUseCase.findByClass(null, classId, academicYearId);
+        Long tenantId = annualCards.stream()
+                .map(c -> studentProvider.findStudent(c.getStudentId()).map(StudentPublicInfo::tenantId).orElse(null))
+                .filter(java.util.Objects::nonNull).findFirst().orElse(null);
+
+        List<gn.lacaeducation.grading.application.port.out.ClassResultSheetPdfGenerator.ResultRow> rows = annualCards.stream()
+                .map(card -> {
+                    StudentPublicInfo student = studentProvider.findStudent(card.getStudentId()).orElse(null);
+                    String fullName = student == null ? "Élève #" + card.getStudentId()
+                            : (safeUpper(student.lastName()) + " " + safe(student.firstName())).trim();
+                    return new gn.lacaeducation.grading.application.port.out.ClassResultSheetPdfGenerator.ResultRow(
+                            student != null ? student.studentNumber() : null, fullName,
+                            card.getOverallAverage(), card.getRank());
+                })
+                .sorted(java.util.Comparator.comparing((gn.lacaeducation.grading.application.port.out.ClassResultSheetPdfGenerator.ResultRow r) ->
+                        r.rank() == null ? Integer.MAX_VALUE : r.rank()))
+                .toList();
+
+        String levelLabel = academicsProvider.findClass(classId).map(c -> c.levelLabel()).orElse(null);
+        String className = academicsProvider.findClass(classId)
+                .map(c -> c.levelLabel() != null && !c.levelLabel().isBlank() ? c.label() + " (" + c.levelLabel() + ")" : c.label())
+                .orElse(null);
+        String schoolYear = tenantId == null ? null : academicsProvider.currentAcademicYearLabel(tenantId).orElse(null);
+
+        return resultSheetGenerator.generate(new gn.lacaeducation.grading.application.port.out.ClassResultSheetPdfGenerator.ClassResultSheet(
+                tenantId, className, levelLabel, schoolYear, null, rows));
     }
 
     private gn.lacaeducation.grading.application.port.out.ClassCentralizerPdfGenerator.StudentBlock toStudentBlock(
