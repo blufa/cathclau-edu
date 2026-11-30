@@ -38,6 +38,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.lenient;
@@ -958,6 +959,203 @@ class PayrollServiceTest {
         assertThat(advanceLine.getAmount()).isEqualByComparingTo("200000");
         // 1 000 000 (base) - 315 000 (avantage personnel, UN mois) - 200 000 (avance) = 485 000.
         assertThat(result.getNetSalary()).isEqualByComparingTo("485000");
+    }
+
+    /** §retour comptable (secondaire, novembre 2026, ex. Aboubacar BANGOURA) : une fiche DRAFT à 0 GNF
+     * a déjà été générée depuis des séances réalisées — toujours incomplètes tant que le cahier de
+     * textes n'est pas totalement renseigné. Le comptable ne doit jamais avoir à calculer lui-même
+     * "combien d'heures il reste à ajouter" : avec {@code ignoreRealizedHours=true}, cette fiche DRAFT
+     * est purement et simplement supprimée puis remplacée par une fiche neuve, calculée UNIQUEMENT
+     * depuis les heures saisies ici. */
+    @Test
+    void generateFromManualHours_ignoreRealizedHours_discardsExistingDraftThenRegeneratesFromManualHoursOnly() {
+        Long teacherId = 67L;
+        Payslip staleDraft = Payslip.builder().id(70L).tenantId(1L).employeeType(EmployeeType.TEACHER)
+                .teacherId(teacherId).periodLabel("Novembre 2026")
+                .status(gn.lacaeducation.payroll.domain.PayslipStatus.DRAFT).baseSalary(BigDecimal.ZERO).build();
+        when(payslipRepo.findByTenantIdAndTeacherId(1L, teacherId)).thenReturn(List.of(staleDraft));
+        when(compRepo.findByTeacherId(teacherId)).thenReturn(Optional.of(
+                TeacherCompensation.builder().teacherId(teacherId).payMode(PayMode.HOURLY)
+                        .hourlyRateNormal(new BigDecimal("20000")).hourlyRateExam(new BigDecimal("21000"))
+                        .fixedSalary(BigDecimal.ZERO).build()));
+        when(payslipRepo.existsByTenantIdAndTeacherIdAndPeriodLabelAndEmployeeType(
+                1L, teacherId, "Novembre 2026", EmployeeType.TEACHER)).thenReturn(false);
+        when(salaryAdvanceUseCase.applyDeduction(eq(1L), eq(teacherId), eq(EmployeeType.TEACHER), any()))
+                .thenReturn(new SalaryAdvanceUseCase.AdvanceDeductionResult(BigDecimal.ZERO, null));
+
+        AtomicReference<Payslip> saved = new AtomicReference<>();
+        when(payslipRepo.save(any())).thenAnswer(i -> {
+            Payslip p = i.getArgument(0);
+            if (p.getId() == null) p.setId(99L);
+            saved.set(p);
+            return p;
+        });
+        when(payslipRepo.findById(99L)).thenAnswer(i -> Optional.of(saved.get()));
+        when(lineRepo.findByPayslipId(99L)).thenReturn(List.of());
+
+        Payslip result = payrollService.generateFromManualHours(1L, teacherId, "Aboubacar BANGOURA", 2026, 11,
+                null, null, null, 20 * 60, 0, true);
+
+        verify(payslipRepo).deleteById(70L);
+        // 20h × 20 000 GNF = 400 000.
+        assertThat(result.getBaseSalary()).isEqualByComparingTo("400000");
+    }
+
+    /** Sans le booléen (comportement par défaut, ex. génération normale) : ne supprime rien, le refus
+     * de doublon reste en place — protège contre un double-clic silencieux. */
+    @Test
+    void generateFromManualHours_withoutIgnoreFlag_doesNotDiscardAndStillThrowsOnDuplicate() {
+        when(payslipRepo.existsByTenantIdAndTeacherIdAndPeriodLabelAndEmployeeType(
+                1L, 67L, "Novembre 2026", EmployeeType.TEACHER)).thenReturn(true);
+
+        assertThatThrownBy(() -> payrollService.generateFromManualHours(1L, 67L, "Aboubacar BANGOURA", 2026, 11,
+                null, null, null, 20 * 60, 0, false))
+                .isInstanceOf(gn.lacaeducation.common.ConflictException.class);
+
+        verify(payslipRepo, never()).findByTenantIdAndTeacherId(any(), any());
+        verify(payslipRepo, never()).deleteById(any());
+    }
+
+    /** Garde-fou essentiel : {@code ignoreRealizedHours} ne doit JAMAIS supprimer une fiche déjà
+     * VALIDÉE ou PAYÉE, même si elle correspond à la même période — seule une fiche DRAFT (jamais
+     * figée) peut être ainsi remplacée. */
+    @Test
+    void generateFromManualHours_ignoreRealizedHours_neverDiscardsValidatedOrPaidPayslip() {
+        Long teacherId = 67L;
+        Payslip validated = Payslip.builder().id(70L).tenantId(1L).employeeType(EmployeeType.TEACHER)
+                .teacherId(teacherId).periodLabel("Novembre 2026")
+                .status(gn.lacaeducation.payroll.domain.PayslipStatus.VALIDATED)
+                .baseSalary(new BigDecimal("300000")).build();
+        when(payslipRepo.findByTenantIdAndTeacherId(1L, teacherId)).thenReturn(List.of(validated));
+        when(compRepo.findByTeacherId(teacherId)).thenReturn(Optional.empty());
+        when(payslipRepo.existsByTenantIdAndTeacherIdAndPeriodLabelAndEmployeeType(
+                1L, teacherId, "Novembre 2026", EmployeeType.TEACHER)).thenReturn(true);
+
+        assertThatThrownBy(() -> payrollService.generateFromManualHours(1L, teacherId, "Aboubacar BANGOURA", 2026, 11,
+                null, null, null, 20 * 60, 0, true))
+                .isInstanceOf(gn.lacaeducation.common.ConflictException.class);
+
+        verify(payslipRepo, never()).deleteById(any());
+    }
+
+    /** Régression réelle (§retour comptable, production — Ibrahima TRAORE, Octobre 2026) : une fiche
+     * générée depuis des heures SAISIES MANUELLEMENT (24h, 480 000 GNF) se retrouvait avec une retenue
+     * "Absences (2 j)" de 480 000 GNF — calculée automatiquement depuis le pointage réel, qui n'a
+     * pourtant plus aucun sens ici puisque la saisie manuelle existe précisément PARCE QUE ce pointage
+     * est incomplet/non fiable ce mois. Net final : 0 GNF, alors que l'enseignant avait réellement
+     * travaillé et devait être payé intégralement. {@code workProvider.monthlyWork} ne doit même plus
+     * être consulté pour cette fiche (jamais d'auto-dérivation d'absence sur les heures manuelles). */
+    @Test
+    void generateFromManualHours_neverAppliesAutomaticAbsenceDeductionFromAttendance() {
+        Long teacherId = 27L;
+        when(compRepo.findByTeacherId(teacherId)).thenReturn(Optional.of(
+                TeacherCompensation.builder().teacherId(teacherId).payMode(PayMode.HOURLY)
+                        .hourlyRateNormal(new BigDecimal("20000")).hourlyRateExam(BigDecimal.ZERO)
+                        .fixedSalary(BigDecimal.ZERO).build()));
+        when(payslipRepo.existsByTenantIdAndTeacherIdAndPeriodLabelAndEmployeeType(
+                1L, teacherId, "Octobre 2026", EmployeeType.TEACHER)).thenReturn(false);
+        when(salaryAdvanceUseCase.applyDeduction(eq(1L), eq(teacherId), eq(EmployeeType.TEACHER), any()))
+                .thenReturn(new SalaryAdvanceUseCase.AdvanceDeductionResult(BigDecimal.ZERO, null));
+
+        AtomicReference<Payslip> saved = new AtomicReference<>();
+        when(payslipRepo.save(any())).thenAnswer(i -> {
+            Payslip p = i.getArgument(0);
+            if (p.getId() == null) p.setId(39L);
+            saved.set(p);
+            return p;
+        });
+        when(payslipRepo.findById(39L)).thenAnswer(i -> Optional.of(saved.get()));
+        when(lineRepo.findByPayslipId(39L)).thenReturn(List.of());
+
+        // 24h de classes normales, soit 480 000 GNF à 20 000/h.
+        Payslip result = payrollService.generateFromManualHours(1L, teacherId, "Ibrahima TRAORE", 2026, 10,
+                null, null, null, 24 * 60, 0, false);
+
+        verify(workProvider, never()).monthlyWork(any(), anyInt(), anyInt());
+        verify(lineRepo, never()).save(any());
+        assertThat(result.getNetSalary()).isEqualByComparingTo("480000");
+    }
+
+    /** §retour comptable (secondaire, novembre 2026) : "le principal programme une partie des séances
+     * et les marque réalisées, le reste n'est pas encore programmé — le comptable saisit alors les
+     * heures manquantes manuellement, mais les retenues ne suivent pas." Ici simulé : une fiche déjà
+     * générée avec peu de net (avance déjà partiellement déduite de 50 000), puis un complément
+     * d'heures saisi manuellement via "Ajouter une ligne" — la retenue doit continuer sur le supplément
+     * de net ainsi dégagé, jamais rester bloquée au montant initial. */
+    @Test
+    void addLine_additionalEarningOnDraftPayslip_retriesSalaryAdvanceDeductionOnNewNet() {
+        Payslip p = Payslip.builder().id(70L).tenantId(9L).employeeType(EmployeeType.TEACHER)
+                .teacherId(7L).periodLabel("Novembre 2026").status(gn.lacaeducation.payroll.domain.PayslipStatus.DRAFT)
+                .baseSalary(new BigDecimal("50000")).build();
+        when(payslipRepo.findById(70L)).thenReturn(Optional.of(p));
+        when(payslipRepo.save(any())).thenAnswer(i -> i.getArgument(0));
+
+        List<PayslipLine> lines = new ArrayList<>(List.of(
+                PayslipLine.builder().id(1L).payslipId(70L).label("Avance sur salaire")
+                        .lineType(PayslipLineType.DEDUCTION).amount(new BigDecimal("50000")).build()));
+        when(lineRepo.findByPayslipId(70L)).thenAnswer(i -> new ArrayList<>(lines));
+        when(lineRepo.save(any())).thenAnswer(i -> {
+            PayslipLine l = i.getArgument(0);
+            lines.add(l);
+            return l;
+        });
+
+        // Solde restant 200 000 sur l'avance (déjà réduite de 50 000 par la génération initiale).
+        when(salaryAdvanceUseCase.applyDeduction(eq(9L), eq(7L), eq(EmployeeType.TEACHER), any()))
+                .thenReturn(new SalaryAdvanceUseCase.AdvanceDeductionResult(new BigDecimal("200000"), "Avance sur salaire"));
+
+        Payslip result = payrollService.addLine(70L, "Heures saisies manuellement (complément)",
+                PayslipLineType.EARNING, new BigDecimal("500000"));
+
+        assertThat(lines.stream().filter(l -> "Avance sur salaire".equals(l.getLabel())).map(PayslipLine::getAmount))
+                .containsExactlyInAnyOrder(new BigDecimal("50000"), new BigDecimal("200000"));
+        // 50 000 (base) + 500 000 (complément manuel) − 50 000 − 200 000 (avance, 2 passages) = 300 000.
+        assertThat(result.getNetSalary()).isEqualByComparingTo("300000");
+    }
+
+    /** Même scénario que ci-dessus, pour l'avantage personnel (enfant de personnel) : la ligne "Reste
+     * avantage personnel" posée à la génération avec un net insuffisant doit être recalculée (pas
+     * dupliquée) contre le net à jour une fois le complément d'heures ajouté. */
+    @Test
+    void addLine_additionalEarningOnDraftPayslip_recalculatesStaffBenefitRemainderOnNewNet() {
+        Payslip p = Payslip.builder().id(71L).tenantId(9L).employeeType(EmployeeType.TEACHER)
+                .teacherId(7L).periodLabel("Novembre 2026").status(gn.lacaeducation.payroll.domain.PayslipStatus.DRAFT)
+                .baseSalary(new BigDecimal("50000")).build();
+        when(payslipRepo.findById(71L)).thenReturn(Optional.of(p));
+        when(payslipRepo.save(any())).thenAnswer(i -> i.getArgument(0));
+
+        List<PayslipLine> lines = new ArrayList<>(List.of(
+                PayslipLine.builder().id(2L).payslipId(71L).label("Reste avantage personnel (1 enfant(s))")
+                        .lineType(PayslipLineType.DEDUCTION).amount(new BigDecimal("50000")).build()));
+        when(lineRepo.findByPayslipId(71L)).thenAnswer(i -> new ArrayList<>(lines));
+        when(lineRepo.save(any())).thenAnswer(i -> {
+            PayslipLine l = i.getArgument(0);
+            lines.add(l);
+            return l;
+        });
+        org.mockito.Mockito.doAnswer(i -> {
+            Long id = i.getArgument(0);
+            lines.removeIf(l -> id.equals(l.getId()));
+            return null;
+        }).when(lineRepo).deleteById(any());
+
+        // Toujours 120 000 dus au total pour cet enfant ce mois (déjà plafonnés à 50 000 à la
+        // génération initiale, faute de net) — une requête fraîche, pas affectée par le 1er appel.
+        when(salaryFeeDeductionUseCase.computeStaffBenefitRemainder(9L, EmployeeType.TEACHER, 7L, null, "Novembre 2026"))
+                .thenReturn(new SalaryFeeDeductionUseCase.StaffBenefitRemainderDeduction(new BigDecimal("120000"), 1));
+        when(salaryAdvanceUseCase.applyDeduction(eq(9L), eq(7L), eq(EmployeeType.TEACHER), any()))
+                .thenReturn(new SalaryAdvanceUseCase.AdvanceDeductionResult(BigDecimal.ZERO, null));
+
+        Payslip result = payrollService.addLine(71L, "Heures saisies manuellement (complément)",
+                PayslipLineType.EARNING, new BigDecimal("500000"));
+
+        // La ligne de gain manuelle + la ligne "Reste avantage personnel" recalculée (l'ancienne,
+        // plafonnée à 50 000, a été supprimée — jamais dupliquée).
+        assertThat(lines).hasSize(2);
+        var benefitLine = lines.stream().filter(l -> l.getLabel().startsWith("Reste avantage personnel")).findFirst().orElseThrow();
+        assertThat(benefitLine.getAmount()).isEqualByComparingTo("120000");
+        // 50 000 (base) + 500 000 (complément manuel) − 120 000 (avantage personnel, intégral) = 430 000.
+        assertThat(result.getNetSalary()).isEqualByComparingTo("430000");
     }
 
     @Test

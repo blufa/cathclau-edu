@@ -365,10 +365,19 @@ public class PayrollService {
      * l'enseignant ({@link TeacherCompensation}), jamais saisi manuellement : seules les heures sont
      * une saisie de secours quand le cahier de textes est vide, le calcul du montant reste automatique
      * et cohérent avec {@link #computeMonthlyPay}.
+     *
+     * <p>{@code ignoreRealizedHours} (§retour comptable, séances programmées au fur et à mesure mais
+     * jamais toutes d'un coup) : quand une fiche DRAFT existe déjà pour cette période — générée depuis
+     * des séances réalisées forcément INCOMPLÈTES tant que le cahier de textes n'est pas totalement
+     * renseigné — elle est supprimée et remplacée par une fiche neuve calculée UNIQUEMENT depuis les
+     * heures saisies ici. Le comptable n'a jamais à calculer lui-même "combien d'heures il reste à
+     * ajouter" ; sans ce booléen, le comportement reste inchangé (refus de doublon, voir
+     * {@link #generate}).</p>
      */
     public Payslip generateFromManualHours(Long tenantId, Long teacherId, String teacherName, int year, int month,
                                            Long structureId, String teacherPhone, String bankAccount,
-                                           int manualNormalMinutes, int manualExamMinutes) {
+                                           int manualNormalMinutes, int manualExamMinutes,
+                                           boolean ignoreRealizedHours) {
         TeacherCompensation comp = compRepo.findByTeacherId(teacherId).orElse(null);
         PayMode mode = comp != null && comp.getPayMode() != null ? comp.getPayMode() : PayMode.HOURLY;
         BigDecimal rateNormal = comp != null && comp.getHourlyRateNormal() != null ? comp.getHourlyRateNormal() : BigDecimal.ZERO;
@@ -389,9 +398,29 @@ public class PayrollService {
                 Math.max(0, manualNormalMinutes) / 60, Math.max(0, manualNormalMinutes) % 60,
                 Math.max(0, manualExamMinutes) / 60, Math.max(0, manualExamMinutes) % 60,
                 mode == PayMode.FIXED ? " + salaire fixe" : "");
+        if (ignoreRealizedHours) {
+            discardExistingDraft(tenantId, teacherId, periodLabel, gn.lacaeducation.payroll.domain.EmployeeType.TEACHER);
+        }
+        // absentDays=0 (jamais null) : un absentDays null laisserait generate() le dériver AUTOMATIQUEMENT
+        // du pointage réel (applyAttendanceAndOvertime) — exactement les séances/scans incomplets qui ont
+        // motivé cette saisie manuelle en premier lieu (§retour comptable, bug réel en production :
+        // Ibrahima TRAORE payé 480 000 GNF sur heures manuelles, entièrement effacé par une retenue
+        // "Absences (2 j)" de 480 000 GNF calculée sur ce même pointage non fiable). Les heures manuelles
+        // sont la seule source de vérité ici ; aucune retenue d'absence n'a de sens par-dessus.
         return generate(new GenerateCommand(tenantId, gn.lacaeducation.payroll.domain.EmployeeType.TEACHER,
                 teacherId, teacherName, periodLabel, from, to,
-                gross, structureId, notes, null, null, null, null, null, teacherPhone, bankAccount));
+                gross, structureId, notes, 0, null, null, null, null, teacherPhone, bankAccount));
+    }
+
+    /** Supprime la fiche DRAFT déjà générée pour ce salarié/cette période (si elle existe) — jamais une
+     * fiche VALIDÉE/PAYÉE, qui reste intouchable (voir {@code generateFromManualHours}). */
+    private void discardExistingDraft(Long tenantId, Long teacherId, String periodLabel,
+                                      gn.lacaeducation.payroll.domain.EmployeeType type) {
+        payslipRepo.findByTenantIdAndTeacherId(tenantId, teacherId).stream()
+                .filter(p -> p.getEmployeeType() == type && periodLabel.equals(p.getPeriodLabel())
+                        && p.getStatus() == PayslipStatus.DRAFT)
+                .findFirst()
+                .ifPresent(p -> payslipRepo.deleteById(p.getId()));
     }
 
     // ── Calcul automatique par typologie de classe, depuis l'emploi du temps validé (§6) ──────
@@ -927,6 +956,17 @@ public class PayrollService {
      * tentative n'a rien trouvé.</p>
      */
     private void applySalaryAdvanceDeduction(Payslip p, GenerateCommand c) {
+        gn.lacaeducation.payroll.domain.EmployeeType type = c.employeeType() != null
+                ? c.employeeType() : gn.lacaeducation.payroll.domain.EmployeeType.TEACHER;
+        applySalaryAdvanceDeduction(p, c.tenantId(), c.teacherId(), type);
+    }
+
+    /** Le calcul de {@code netSoFar} ci-dessous (base + gains − retenues déjà posées) exclut déjà toute
+     * retenue précédemment posée sur CETTE fiche — rappeler cette méthode plusieurs fois sur la même
+     * fiche (voir {@link #addLine}) ne redéduit donc jamais ce qui l'a déjà été, seulement le
+     * supplément de net encore disponible. */
+    private void applySalaryAdvanceDeduction(Payslip p, Long tenantId, Long teacherId,
+                                             gn.lacaeducation.payroll.domain.EmployeeType type) {
         BigDecimal base = p.getBaseSalary() != null ? p.getBaseSalary() : BigDecimal.ZERO;
         BigDecimal earnings = BigDecimal.ZERO;
         BigDecimal deductions = BigDecimal.ZERO;
@@ -935,16 +975,14 @@ public class PayrollService {
             else deductions = deductions.add(l.getAmount());
         }
         BigDecimal netSoFar = base.add(earnings).subtract(deductions);
-        gn.lacaeducation.payroll.domain.EmployeeType type = c.employeeType() != null
-                ? c.employeeType() : gn.lacaeducation.payroll.domain.EmployeeType.TEACHER;
-        var result = salaryAdvanceUseCase.applyDeduction(c.tenantId(), c.teacherId(), type, netSoFar);
+        var result = salaryAdvanceUseCase.applyDeduction(tenantId, teacherId, type, netSoFar);
         if ((result.amount() == null || result.amount().signum() <= 0)) {
-            result = applySalaryAdvanceDeductionViaLinkedIdentity(c.tenantId(), c.teacherId(), type, netSoFar);
+            result = applySalaryAdvanceDeductionViaLinkedIdentity(tenantId, teacherId, type, netSoFar);
         }
         if (result.amount() != null && result.amount().signum() > 0) {
             saveLine(p, result.label(), PayslipLineType.DEDUCTION, result.amount());
         } else if (netSoFar.signum() <= 0) {
-            noteActiveAdvanceNotDeducted(p, c.tenantId(), c.teacherId(), type);
+            noteActiveAdvanceNotDeducted(p, tenantId, teacherId, type);
         }
     }
 
@@ -1121,10 +1159,45 @@ public class PayrollService {
 
     // ── Lignes manuelles + recalcul ──────────────────────────────────────────
 
+    /**
+     * §retour comptable (secondaire, novembre 2026) : "le principal programme une partie des séances
+     * et les marque réalisées, le reste n'est pas encore programmé — le comptable saisit alors les
+     * heures manquantes manuellement, mais les retenues (avance sur salaire, avantage personnel) ne
+     * suivent pas." Cause : ces retenues ne sont posées QU'UNE FOIS, à la génération ({@link #generate})
+     * — contre le net (souvent faible) connu à CE moment. Une fois la fiche déjà générée, impossible de
+     * repasser par {@link #generateFromManualHours} (doublon refusé, voir {@code existsByTenantId...}) :
+     * le complément d'heures passe forcément par une ligne manuelle ici. Sans rattrapage, le supplément
+     * de net ainsi dégagé après coup ne déclenchait jamais les retenues pourtant dues. Donc, dès qu'une
+     * ligne de GAIN positive est ajoutée à une fiche encore modifiable, on retente les deux retenues —
+     * voir {@link #retryAutomaticDeductionsOnAdditionalEarning}, sûr à rappeler plusieurs fois.
+     */
     public Payslip addLine(Long payslipId, String label, PayslipLineType type, BigDecimal amount) {
         Payslip p = mutable(payslipId);
-        saveLine(p, label, type, amount != null ? amount : BigDecimal.ZERO);
+        BigDecimal amt = amount != null ? amount : BigDecimal.ZERO;
+        saveLine(p, label, type, amt);
+        recompute(payslipId);
+        if (type == PayslipLineType.EARNING && amt.signum() > 0) {
+            retryAutomaticDeductionsOnAdditionalEarning(payslipId);
+        }
         return recompute(payslipId);
+    }
+
+    /** Avantage personnel : requête fraîche à chaque appel (jamais mutée par un appel précédent) —
+     * recalcul complet sûr, on supprime l'ancienne ligne puis on la repose contre le net à jour (même
+     * principe que {@link #refreshStaffBenefitDeductionLine}). Avance sur salaire : le solde EST mutable
+     * (déjà partiellement déduit par un appel précédent) — {@link #applySalaryAdvanceDeduction} reste
+     * sûr à rappeler tel quel, son calcul de net exclut déjà toute retenue déjà posée sur cette fiche. */
+    private void retryAutomaticDeductionsOnAdditionalEarning(Long payslipId) {
+        Payslip p = loadPayslip(payslipId);
+        lineRepo.findByPayslipId(payslipId).stream()
+                .filter(l -> l.getLabel() != null && l.getLabel().startsWith(STAFF_BENEFIT_LINE_PREFIX))
+                .forEach(l -> lineRepo.deleteById(l.getId()));
+        var deduction = salaryFeeDeductionUseCase.computeStaffBenefitRemainder(p.getTenantId(), p.getEmployeeType(),
+                p.getTeacherId(), p.getPeriodStart(), p.getPeriodLabel());
+        applyCappedStaffBenefitLine(p, deduction.amount(), deduction.childrenCount());
+        gn.lacaeducation.payroll.domain.EmployeeType type = p.getEmployeeType() != null
+                ? p.getEmployeeType() : gn.lacaeducation.payroll.domain.EmployeeType.TEACHER;
+        applySalaryAdvanceDeduction(p, p.getTenantId(), p.getTeacherId(), type);
     }
 
     public Payslip removeLine(Long payslipId, Long lineId) {
