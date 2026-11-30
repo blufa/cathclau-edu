@@ -401,9 +401,15 @@ public class PayrollService {
         if (ignoreRealizedHours) {
             discardExistingDraft(tenantId, teacherId, periodLabel, gn.lacaeducation.payroll.domain.EmployeeType.TEACHER);
         }
+        // absentDays=0 (jamais null) : un absentDays null laisserait generate() le dériver AUTOMATIQUEMENT
+        // du pointage réel (applyAttendanceAndOvertime) — exactement les séances/scans incomplets qui ont
+        // motivé cette saisie manuelle en premier lieu (§retour comptable, bug réel en production :
+        // Ibrahima TRAORE payé 480 000 GNF sur heures manuelles, entièrement effacé par une retenue
+        // "Absences (2 j)" de 480 000 GNF calculée sur ce même pointage non fiable). Les heures manuelles
+        // sont la seule source de vérité ici ; aucune retenue d'absence n'a de sens par-dessus.
         return generate(new GenerateCommand(tenantId, gn.lacaeducation.payroll.domain.EmployeeType.TEACHER,
                 teacherId, teacherName, periodLabel, from, to,
-                gross, structureId, notes, null, null, null, null, null, teacherPhone, bankAccount));
+                gross, structureId, notes, 0, null, null, null, null, teacherPhone, bankAccount));
     }
 
     /** Supprime la fiche DRAFT déjà générée pour ce salarié/cette période (si elle existe) — jamais une

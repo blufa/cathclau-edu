@@ -38,6 +38,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.lenient;
@@ -981,8 +982,6 @@ class PayrollServiceTest {
                 1L, teacherId, "Novembre 2026", EmployeeType.TEACHER)).thenReturn(false);
         when(salaryAdvanceUseCase.applyDeduction(eq(1L), eq(teacherId), eq(EmployeeType.TEACHER), any()))
                 .thenReturn(new SalaryAdvanceUseCase.AdvanceDeductionResult(BigDecimal.ZERO, null));
-        when(workProvider.monthlyWork(eq(teacherId), eq(2026), eq(11)))
-                .thenReturn(new TeacherWorkProvider.MonthlyWork(0, 0, 0, 0, 0, 0L, 0L));
 
         AtomicReference<Payslip> saved = new AtomicReference<>();
         when(payslipRepo.save(any())).thenAnswer(i -> {
@@ -1037,6 +1036,44 @@ class PayrollServiceTest {
                 .isInstanceOf(gn.lacaeducation.common.ConflictException.class);
 
         verify(payslipRepo, never()).deleteById(any());
+    }
+
+    /** Régression réelle (§retour comptable, production — Ibrahima TRAORE, Octobre 2026) : une fiche
+     * générée depuis des heures SAISIES MANUELLEMENT (24h, 480 000 GNF) se retrouvait avec une retenue
+     * "Absences (2 j)" de 480 000 GNF — calculée automatiquement depuis le pointage réel, qui n'a
+     * pourtant plus aucun sens ici puisque la saisie manuelle existe précisément PARCE QUE ce pointage
+     * est incomplet/non fiable ce mois. Net final : 0 GNF, alors que l'enseignant avait réellement
+     * travaillé et devait être payé intégralement. {@code workProvider.monthlyWork} ne doit même plus
+     * être consulté pour cette fiche (jamais d'auto-dérivation d'absence sur les heures manuelles). */
+    @Test
+    void generateFromManualHours_neverAppliesAutomaticAbsenceDeductionFromAttendance() {
+        Long teacherId = 27L;
+        when(compRepo.findByTeacherId(teacherId)).thenReturn(Optional.of(
+                TeacherCompensation.builder().teacherId(teacherId).payMode(PayMode.HOURLY)
+                        .hourlyRateNormal(new BigDecimal("20000")).hourlyRateExam(BigDecimal.ZERO)
+                        .fixedSalary(BigDecimal.ZERO).build()));
+        when(payslipRepo.existsByTenantIdAndTeacherIdAndPeriodLabelAndEmployeeType(
+                1L, teacherId, "Octobre 2026", EmployeeType.TEACHER)).thenReturn(false);
+        when(salaryAdvanceUseCase.applyDeduction(eq(1L), eq(teacherId), eq(EmployeeType.TEACHER), any()))
+                .thenReturn(new SalaryAdvanceUseCase.AdvanceDeductionResult(BigDecimal.ZERO, null));
+
+        AtomicReference<Payslip> saved = new AtomicReference<>();
+        when(payslipRepo.save(any())).thenAnswer(i -> {
+            Payslip p = i.getArgument(0);
+            if (p.getId() == null) p.setId(39L);
+            saved.set(p);
+            return p;
+        });
+        when(payslipRepo.findById(39L)).thenAnswer(i -> Optional.of(saved.get()));
+        when(lineRepo.findByPayslipId(39L)).thenReturn(List.of());
+
+        // 24h de classes normales, soit 480 000 GNF à 20 000/h.
+        Payslip result = payrollService.generateFromManualHours(1L, teacherId, "Ibrahima TRAORE", 2026, 10,
+                null, null, null, 24 * 60, 0, false);
+
+        verify(workProvider, never()).monthlyWork(any(), anyInt(), anyInt());
+        verify(lineRepo, never()).save(any());
+        assertThat(result.getNetSalary()).isEqualByComparingTo("480000");
     }
 
     /** §retour comptable (secondaire, novembre 2026) : "le principal programme une partie des séances
