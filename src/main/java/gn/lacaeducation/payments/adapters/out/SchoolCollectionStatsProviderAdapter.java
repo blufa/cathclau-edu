@@ -3,6 +3,7 @@ package gn.lacaeducation.payments.adapters.out;
 import gn.lacaeducation.payments.SchoolCollectionStatsProvider;
 import gn.lacaeducation.payments.application.port.out.PaymentRepository;
 import gn.lacaeducation.payments.domain.Payment;
+import gn.lacaeducation.payments.domain.PaymentChannel;
 import gn.lacaeducation.payments.domain.PaymentStatus;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
@@ -23,6 +24,17 @@ class SchoolCollectionStatsProviderAdapter implements SchoolCollectionStatsProvi
 
     private final PaymentRepository paymentRepository;
 
+    /** §retour fondateur : "la caisse ne correspond pas, l'écart augmente à chaque paie" — un paiement
+     * {@code PAYROLL_DEDUCTION} (retenue "avantage personnel" répercutée sur la facture scolaire d'un
+     * enfant de salarié, voir {@code PayrollService#markPaid}) n'est JAMAIS de l'argent physiquement
+     * encaissé (voir la Javadoc de {@link PaymentChannel#PAYROLL_DEDUCTION}) : il ne doit jamais gonfler
+     * un total d'encaissement réel — sans ce filtre, chaque paie avec une retenue "avantage personnel"
+     * ajoutait silencieusement ce montant à l'encaissé affiché, sans qu'aucun argent réel n'entre en
+     * caisse, creusant un écart qui grossit à chaque cycle de paie. */
+    private boolean isRealCash(Payment p) {
+        return p.getChannel() != PaymentChannel.PAYROLL_DEDUCTION;
+    }
+
     @Override
     @Transactional(readOnly = true)
     public List<MonthlyCollection> monthlyCollections(Long tenantId, int months) {
@@ -32,7 +44,7 @@ class SchoolCollectionStatsProviderAdapter implements SchoolCollectionStatsProvi
 
         Map<YearMonth, BigDecimal> byMonth = paymentRepository
                 .findByTenantIdAndStatus(tenantId, PaymentStatus.SUCCEEDED).stream()
-                .filter(p -> p.getPaidAt() != null && p.getAmount() != null)
+                .filter(p -> p.getPaidAt() != null && p.getAmount() != null && isRealCash(p))
                 .collect(Collectors.groupingBy(
                         p -> YearMonth.from(p.getPaidAt()),
                         Collectors.reducing(BigDecimal.ZERO, Payment::getAmount, BigDecimal::add)));
@@ -50,7 +62,8 @@ class SchoolCollectionStatsProviderAdapter implements SchoolCollectionStatsProvi
     public BigDecimal collectedTotal(Long tenantId, int year, int month) {
         YearMonth target = YearMonth.of(year, month);
         return paymentRepository.findByTenantIdAndStatus(tenantId, PaymentStatus.SUCCEEDED).stream()
-                .filter(p -> p.getPaidAt() != null && p.getAmount() != null && YearMonth.from(p.getPaidAt()).equals(target))
+                .filter(p -> p.getPaidAt() != null && p.getAmount() != null && isRealCash(p)
+                        && YearMonth.from(p.getPaidAt()).equals(target))
                 .map(Payment::getAmount)
                 .reduce(BigDecimal.ZERO, BigDecimal::add);
     }
