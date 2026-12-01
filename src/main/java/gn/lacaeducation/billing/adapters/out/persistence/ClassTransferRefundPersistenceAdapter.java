@@ -34,6 +34,11 @@ class ClassTransferRefundPersistenceAdapter implements ClassTransferRefundReposi
         return jpa.findByRefundedAtIsNullOrderByCreatedAtAsc().stream().map(this::toDomain).toList();
     }
 
+    @Override
+    public void deleteById(Long id) {
+        jpa.deleteById(id);
+    }
+
     private ClassTransferRefund toDomain(ClassTransferRefundJpaEntity e) {
         return ClassTransferRefund.builder()
                 .id(e.getId()).tenantId(e.getTenantId()).studentId(e.getStudentId())

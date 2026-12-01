@@ -3,8 +3,16 @@ package gn.lacaeducation.billing.application.service;
 import gn.lacaeducation.academics.AcademicsDataProvider;
 import gn.lacaeducation.academics.ClassPublicInfo;
 import gn.lacaeducation.billing.application.port.in.ClassTransferRefundUseCase.PendingRefund;
+import gn.lacaeducation.billing.application.port.in.ClassTransferRefundUseCase.RetryResult;
+import gn.lacaeducation.billing.application.port.in.InvoiceUseCase;
 import gn.lacaeducation.billing.application.port.out.ClassTransferRefundRepository;
+import gn.lacaeducation.billing.application.port.out.EnrollmentQueryPort;
+import gn.lacaeducation.billing.application.port.out.SchoolFeeRepository;
 import gn.lacaeducation.billing.domain.ClassTransferRefund;
+import gn.lacaeducation.billing.domain.FeeType;
+import gn.lacaeducation.billing.domain.Invoice;
+import gn.lacaeducation.billing.domain.InvoiceStatus;
+import gn.lacaeducation.billing.domain.SchoolFee;
 import gn.lacaeducation.students.StudentDataProvider;
 import gn.lacaeducation.students.StudentPublicInfo;
 import org.junit.jupiter.api.Test;
@@ -19,6 +27,11 @@ import java.util.List;
 import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
@@ -32,6 +45,9 @@ class ClassTransferRefundServiceTest {
     @Mock ClassTransferRefundRepository repo;
     @Mock StudentDataProvider studentDataProvider;
     @Mock AcademicsDataProvider academicsDataProvider;
+    @Mock InvoiceUseCase invoiceUseCase;
+    @Mock SchoolFeeRepository schoolFeeRepository;
+    @Mock EnrollmentQueryPort enrollmentQueryPort;
     @InjectMocks ClassTransferRefundService service;
 
     @Test
@@ -84,5 +100,86 @@ class ClassTransferRefundServiceTest {
 
         assertThat(result.getRefundedAt()).isNotNull();
         assertThat(result.isPending()).isFalse();
+    }
+
+    /** Régression réelle (§retour fondateur) : un "remboursement" causé par le bug d'idempotence
+     * maintenant corrigé (facture annulée du passage précédent bloquant la régénération) doit
+     * disparaître tout seul une fois la facture correcte réapparue, sans qu'aucun argent ne soit
+     * physiquement rendu au parent. */
+    @Test
+    void retryCredit_fullyAbsorbedByCurrentInvoice_deletesTheRefund() {
+        ClassTransferRefund refund = ClassTransferRefund.builder().id(1L).tenantId(10L).studentId(53L)
+                .oldClassId(85L).newClassId(6L).amount(new BigDecimal("60000"))
+                .reason("Transfert de classe (nouvelle classe moins chère)").createdAt(LocalDateTime.now()).build();
+        when(repo.findById(1L)).thenReturn(Optional.of(refund));
+        when(enrollmentQueryPort.findActiveClassId(53L)).thenReturn(6L);
+
+        Invoice reEnrollment = Invoice.builder().id(200L).feeId(105L).status(InvoiceStatus.UNPAID)
+                .remainingBalance(new BigDecimal("60000")).issueDate(java.time.LocalDate.of(2026, 11, 24)).build();
+        when(invoiceUseCase.findByStudentId(53L)).thenReturn(List.of(reEnrollment));
+        when(schoolFeeRepository.findById(105L)).thenReturn(Optional.of(
+                SchoolFee.builder().id(105L).classId(6L).type(FeeType.RE_ENROLLMENT).build()));
+
+        RetryResult result = service.retryCredit(1L);
+
+        verify(invoiceUseCase).applyCredit(eq(200L), eq(new BigDecimal("60000")), anyString());
+        verify(repo).deleteById(1L);
+        verify(repo, never()).save(any());
+        assertThat(result.appliedAmount()).isEqualByComparingTo("60000");
+        assertThat(result.remainingAmount()).isEqualByComparingTo("0");
+    }
+
+    @Test
+    void retryCredit_studentNoLongerInArrivalClass_leavesRefundUntouched() {
+        ClassTransferRefund refund = ClassTransferRefund.builder().id(1L).tenantId(10L).studentId(53L)
+                .oldClassId(85L).newClassId(6L).amount(new BigDecimal("60000")).createdAt(LocalDateTime.now()).build();
+        when(repo.findById(1L)).thenReturn(Optional.of(refund));
+        // Transféré ailleurs depuis — trop risqué de deviner plus loin.
+        when(enrollmentQueryPort.findActiveClassId(53L)).thenReturn(99L);
+
+        RetryResult result = service.retryCredit(1L);
+
+        verify(invoiceUseCase, never()).applyCredit(any(), any(), any());
+        verify(repo, never()).deleteById(any());
+        verify(repo, never()).save(any());
+        assertThat(result.remainingAmount()).isEqualByComparingTo("60000");
+    }
+
+    @Test
+    void retryCredit_noEligibleInvoice_leavesRefundUntouched_realSurplus() {
+        ClassTransferRefund refund = ClassTransferRefund.builder().id(1L).tenantId(10L).studentId(53L)
+                .oldClassId(85L).newClassId(6L).amount(new BigDecimal("60000")).createdAt(LocalDateTime.now()).build();
+        when(repo.findById(1L)).thenReturn(Optional.of(refund));
+        when(enrollmentQueryPort.findActiveClassId(53L)).thenReturn(6L);
+        when(invoiceUseCase.findByStudentId(53L)).thenReturn(List.of());
+
+        RetryResult result = service.retryCredit(1L);
+
+        verify(repo, never()).deleteById(any());
+        verify(repo, never()).save(any());
+        assertThat(result.appliedAmount()).isEqualByComparingTo("0");
+        assertThat(result.remainingAmount()).isEqualByComparingTo("60000");
+    }
+
+    @Test
+    void retryCredit_partiallyAbsorbed_reducesAmountButStaysPending() {
+        ClassTransferRefund refund = ClassTransferRefund.builder().id(1L).tenantId(10L).studentId(53L)
+                .oldClassId(85L).newClassId(6L).amount(new BigDecimal("100000")).createdAt(LocalDateTime.now()).build();
+        when(repo.findById(1L)).thenReturn(Optional.of(refund));
+        when(enrollmentQueryPort.findActiveClassId(53L)).thenReturn(6L);
+        when(repo.save(any())).thenAnswer(i -> i.getArgument(0));
+
+        Invoice partial = Invoice.builder().id(200L).feeId(105L).status(InvoiceStatus.UNPAID)
+                .remainingBalance(new BigDecimal("60000")).issueDate(java.time.LocalDate.of(2026, 11, 24)).build();
+        when(invoiceUseCase.findByStudentId(53L)).thenReturn(List.of(partial));
+        when(schoolFeeRepository.findById(105L)).thenReturn(Optional.of(
+                SchoolFee.builder().id(105L).classId(6L).type(FeeType.RE_ENROLLMENT).build()));
+
+        RetryResult result = service.retryCredit(1L);
+
+        verify(invoiceUseCase).applyCredit(eq(200L), eq(new BigDecimal("60000")), anyString());
+        verify(repo, never()).deleteById(any());
+        assertThat(result.appliedAmount()).isEqualByComparingTo("60000");
+        assertThat(result.remainingAmount()).isEqualByComparingTo("40000");
     }
 }

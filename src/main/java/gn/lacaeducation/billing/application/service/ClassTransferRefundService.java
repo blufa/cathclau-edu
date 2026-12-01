@@ -2,11 +2,18 @@ package gn.lacaeducation.billing.application.service;
 
 import gn.lacaeducation.academics.AcademicsDataProvider;
 import gn.lacaeducation.billing.application.port.in.ClassTransferRefundUseCase;
+import gn.lacaeducation.billing.application.port.in.InvoiceUseCase;
 import gn.lacaeducation.billing.application.port.out.ClassTransferRefundRepository;
+import gn.lacaeducation.billing.application.port.out.EnrollmentQueryPort;
+import gn.lacaeducation.billing.application.port.out.SchoolFeeRepository;
 import gn.lacaeducation.billing.domain.ClassTransferRefund;
+import gn.lacaeducation.billing.domain.FeeType;
+import gn.lacaeducation.billing.domain.Invoice;
+import gn.lacaeducation.billing.domain.InvoiceStatus;
 import gn.lacaeducation.common.ResourceNotFoundException;
 import gn.lacaeducation.students.StudentDataProvider;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -14,7 +21,9 @@ import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Set;
 
+@Slf4j
 @Service
 @Transactional
 @RequiredArgsConstructor
@@ -23,6 +32,10 @@ public class ClassTransferRefundService implements ClassTransferRefundUseCase {
     private final ClassTransferRefundRepository repo;
     private final StudentDataProvider studentDataProvider;
     private final AcademicsDataProvider academicsDataProvider;
+    private final InvoiceUseCase invoiceUseCase;
+    private final SchoolFeeRepository schoolFeeRepository;
+    private final EnrollmentQueryPort enrollmentQueryPort;
+    private static final Set<FeeType> ELIGIBLE_TYPES = Set.of(FeeType.MONTHLY, FeeType.ENROLLMENT, FeeType.RE_ENROLLMENT);
 
     @Override
     public ClassTransferRefund record(Long tenantId, Long studentId, Long oldClassId, Long newClassId,
@@ -73,5 +86,61 @@ public class ClassTransferRefundService implements ClassTransferRefundUseCase {
                 : null;
         return new PendingRefund(r.getId(), r.getStudentId(), studentName, studentNumber,
                 oldClassName, newClassName, r.getAmount(), r.getReason(), r.getCreatedAt());
+    }
+
+    @Override
+    public RetryResult retryCredit(Long id) {
+        ClassTransferRefund refund = repo.findById(id)
+                .orElseThrow(() -> new ResourceNotFoundException("ClassTransferRefund", id));
+        if (!refund.isPending()) {
+            return new RetryResult(id, refund.getStudentId(), BigDecimal.ZERO, refund.getAmount(),
+                    "Déjà remboursé — non retenté.");
+        }
+        // Trop risqué de deviner plus loin si l'élève a depuis été transféré ailleurs : seul le cas
+        // où il est encore, MAINTENANT, dans la classe d'arrivée de CE transfert est retenté.
+        Long currentClassId = enrollmentQueryPort.findActiveClassId(refund.getStudentId());
+        if (refund.getNewClassId() == null || !refund.getNewClassId().equals(currentClassId)) {
+            return new RetryResult(id, refund.getStudentId(), BigDecimal.ZERO, refund.getAmount(),
+                    "Élève plus dans la classe d'arrivée de ce transfert — à vérifier manuellement.");
+        }
+        List<Invoice> eligible = invoiceUseCase.findByStudentId(refund.getStudentId()).stream()
+                .filter(i -> i.getStatus() == InvoiceStatus.UNPAID || i.getStatus() == InvoiceStatus.PARTIAL)
+                .filter(i -> i.getFeeId() != null)
+                .filter(i -> schoolFeeRepository.findById(i.getFeeId())
+                        .map(f -> ELIGIBLE_TYPES.contains(f.getType())).orElse(false))
+                .sorted(Comparator.comparing(Invoice::getIssueDate, Comparator.nullsLast(Comparator.naturalOrder())))
+                .toList();
+
+        BigDecimal remaining = refund.getAmount();
+        BigDecimal applied = BigDecimal.ZERO;
+        for (Invoice inv : eligible) {
+            if (remaining.signum() <= 0) break;
+            BigDecimal due = inv.getRemainingBalance() != null ? inv.getRemainingBalance() : BigDecimal.ZERO;
+            if (due.signum() <= 0) continue;
+            BigDecimal toApply = remaining.min(due);
+            invoiceUseCase.applyCredit(inv.getId(), toApply, "Transfert de classe (régularisation)");
+            remaining = remaining.subtract(toApply);
+            applied = applied.add(toApply);
+        }
+
+        String outcome;
+        if (remaining.signum() <= 0) {
+            repo.deleteById(id);
+            outcome = "Entièrement réabsorbé en crédit — plus aucun remboursement dû.";
+        } else if (applied.signum() > 0) {
+            refund.setAmount(remaining);
+            repo.save(refund);
+            outcome = "Partiellement réabsorbé — reliquat réel encore à rembourser.";
+        } else {
+            outcome = "Aucune facture éligible trouvée — surplus réel, laissé inchangé.";
+        }
+        log.info("Transfert de classe (régularisation) : surplus id={} élève id={} — {} GNF réappliqués, {} GNF restants — {}",
+                id, refund.getStudentId(), applied, remaining, outcome);
+        return new RetryResult(id, refund.getStudentId(), applied, remaining, outcome);
+    }
+
+    @Override
+    public List<RetryResult> retryAllPending() {
+        return repo.findPending().stream().map(r -> retryCredit(r.getId())).toList();
     }
 }

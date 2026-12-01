@@ -12,4 +12,8 @@ public interface ClassTransferRefundRepository {
     /** Tenant du contexte courant (filtre Hibernate déjà actif) — le plus ancien d'abord (§retour
      * comptable : régulariser les surplus en attente depuis le plus longtemps). */
     List<ClassTransferRefund> findPending();
+    /** Un surplus entièrement réabsorbé en crédit (voir {@code ClassTransferRefundUseCase#retryCredit})
+     * n'est plus un remboursement à faire — supprimé, jamais marqué "remboursé" (aucun argent n'a
+     * physiquement été rendu). */
+    void deleteById(Long id);
 }
