@@ -70,6 +70,16 @@ class SchoolCollectionStatsProviderAdapter implements SchoolCollectionStatsProvi
 
     @Override
     @Transactional(readOnly = true)
+    public Map<Long, BigDecimal> payrollDeductionAmountsByInvoice(Long tenantId) {
+        return paymentRepository.findByTenantIdAndStatus(tenantId, PaymentStatus.SUCCEEDED).stream()
+                .filter(p -> p.getChannel() == PaymentChannel.PAYROLL_DEDUCTION
+                        && p.getInvoiceId() != null && p.getAmount() != null)
+                .collect(Collectors.groupingBy(Payment::getInvoiceId,
+                        Collectors.reducing(BigDecimal.ZERO, Payment::getAmount, BigDecimal::add)));
+    }
+
+    @Override
+    @Transactional(readOnly = true)
     public List<DailyCollectionLine> dailyCollectionLines(Long tenantId, LocalDate date) {
         return paymentRepository.findByPaidAtBetween(date.atStartOfDay(), date.plusDays(1).atStartOfDay().minusNanos(1))
                 .stream()

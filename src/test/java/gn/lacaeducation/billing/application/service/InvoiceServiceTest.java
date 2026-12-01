@@ -1093,6 +1093,29 @@ class InvoiceServiceTest {
 
         assertThat(inv).isNull();
         verify(repo, never()).save(any());
+        // Régression réelle (§retour fondateur) : sans facture, InvoicePaidEvent ne se déclenchera
+        // jamais pour cet élève — son inscription resterait PENDING indéfiniment sans ce second
+        // déclencheur (voir EnrollmentValidationOnPaymentListener#onEnrollmentFeeFullyExempted).
+        verify(eventPublisher).publishEvent(new gn.lacaeducation.billing.application.event.EnrollmentFeeFullyExemptedEvent(10L, 7L, 3L));
+    }
+
+    @Test
+    void create_totalExemption_onMonthlyFee_doesNotPublishEnrollmentFeeFullyExemptedEvent() {
+        // Le nouvel événement est scopé aux frais d'inscription/réinscription — une mensualité
+        // entièrement exonérée (cas déjà couvert ailleurs) ne doit jamais déclencher une validation
+        // d'inscription, sans rapport avec ce frais.
+        when(schoolFeeRepository.findById(3L)).thenReturn(Optional.of(
+                gn.lacaeducation.billing.domain.SchoolFee.builder().id(3L)
+                        .type(gn.lacaeducation.billing.domain.FeeType.MONTHLY).build()));
+        when(exemptionUseCase.computeApplicable(7L, gn.lacaeducation.billing.domain.FeeType.MONTHLY))
+                .thenReturn(new ApplicableExemption(new BigDecimal("100"), "Exonération totale", false,
+                        BigDecimal.ZERO, null));
+
+        Invoice inv = service().create(new CreateInvoiceCommand(10L, 7L, 3L, "FAC-1", new BigDecimal("100000"), 99L));
+
+        assertThat(inv).isNull();
+        verify(eventPublisher, never())
+                .publishEvent(any(gn.lacaeducation.billing.application.event.EnrollmentFeeFullyExemptedEvent.class));
     }
 
     // ── findFullyExemptedDanglingInvoices (§retour comptable, nettoyage des factures fantômes créées

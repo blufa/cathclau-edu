@@ -1,4 +1,5 @@
 package gn.lacaeducation.billing.application.service;
+import gn.lacaeducation.billing.application.event.EnrollmentFeeFullyExemptedEvent;
 import gn.lacaeducation.billing.application.event.InvoiceGeneratedEvent;
 import gn.lacaeducation.billing.application.event.InvoiceIssuedEvent;
 import gn.lacaeducation.billing.application.event.InvoicePaidEvent;
@@ -199,6 +200,9 @@ public class InvoiceService implements InvoiceUseCase {
         if (discount.source() != null && netAmount.signum() <= 0) {
             log.info("Facture non créée (exonération totale) pour l'élève id={} frais id={} montant={} — {}",
                     c.studentId(), c.feeId(), grossAmount, discount.reason());
+            if ((feeType == FeeType.ENROLLMENT || feeType == FeeType.RE_ENROLLMENT) && c.feeId() != null) {
+                eventPublisher.publishEvent(new EnrollmentFeeFullyExemptedEvent(c.tenantId(), c.studentId(), c.feeId()));
+            }
             return null;
         }
         Invoice inv = repo.save(Invoice.builder().tenantId(c.tenantId()).studentId(c.studentId()).feeId(c.feeId())

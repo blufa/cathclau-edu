@@ -1,5 +1,6 @@
 package gn.lacaeducation.billing.application.service;
 
+import gn.lacaeducation.billing.application.event.EnrollmentFeeFullyExemptedEvent;
 import gn.lacaeducation.billing.application.event.InvoicePaidEvent;
 import gn.lacaeducation.billing.application.port.out.InvoiceRepository;
 import gn.lacaeducation.billing.application.port.out.SchoolFeeRepository;
@@ -72,5 +73,18 @@ class EnrollmentValidationOnPaymentListenerTest {
         listener.onInvoicePaid(event);
 
         verify(enrollmentValidationApi, never()).validatePaidEnrollment(any(), any());
+    }
+
+    /** Régression réelle (§retour fondateur) : un élève exonéré à 100% sur son frais d'inscription
+     * n'a jamais de facture (voir InvoiceService#create), donc InvoicePaidEvent ne se déclenche
+     * jamais pour lui — son inscription restait PENDING indéfiniment sans ce second déclencheur. */
+    @Test
+    void enrollmentFeeFullyExempted_alsoValidatesEnrollment() {
+        when(schoolFeeRepository.findById(99L)).thenReturn(Optional.of(
+                SchoolFee.builder().id(99L).classId(3L).type(FeeType.ENROLLMENT).build()));
+
+        listener.onEnrollmentFeeFullyExempted(new EnrollmentFeeFullyExemptedEvent(1L, 7L, 99L));
+
+        verify(enrollmentValidationApi).validatePaidEnrollment(7L, 3L);
     }
 }

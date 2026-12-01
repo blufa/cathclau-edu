@@ -13,6 +13,7 @@ import gn.lacaeducation.billing.domain.Installment;
 import gn.lacaeducation.billing.domain.Invoice;
 import gn.lacaeducation.billing.domain.InvoiceStatus;
 import gn.lacaeducation.billing.domain.SchoolFee;
+import gn.lacaeducation.payments.SchoolCollectionStatsProvider;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
@@ -41,11 +42,13 @@ class SchoolBillingStatsProviderAdapter implements SchoolBillingStatsProvider {
     private final ExemptionRepository exemptionRepository;
     private final InstallmentRepository installmentRepository;
     private final EnrollmentQueryPort enrollmentQueryPort;
+    private final SchoolCollectionStatsProvider collectionStatsProvider;
 
     @Override
     @Transactional(readOnly = true)
     public BillingStats billingStats(Long tenantId) {
-        return computeStats(invoiceRepository.findByTenantId(tenantId));
+        return computeStats(invoiceRepository.findByTenantId(tenantId),
+                collectionStatsProvider.payrollDeductionAmountsByInvoice(tenantId));
     }
 
     @Override
@@ -61,13 +64,14 @@ class SchoolBillingStatsProviderAdapter implements SchoolBillingStatsProvider {
         Map<Long, Long> feeIdToClassId = schoolFeeRepository.findByTenantId(tenantId).stream()
                 .filter(f -> f.getClassId() != null)
                 .collect(Collectors.toMap(SchoolFee::getId, SchoolFee::getClassId, (a, b) -> a));
+        Map<Long, BigDecimal> payrollDeductionByInvoice = collectionStatsProvider.payrollDeductionAmountsByInvoice(tenantId);
 
         List<ClassRecovery> byClass = invoices.stream()
                 .filter(i -> i.getFeeId() != null && feeIdToClassId.get(i.getFeeId()) != null)
                 .collect(Collectors.groupingBy(i -> feeIdToClassId.get(i.getFeeId())))
                 .entrySet().stream()
                 .map(e -> {
-                    BillingStats s = computeStats(e.getValue());
+                    BillingStats s = computeStats(e.getValue(), payrollDeductionByInvoice);
                     return new ClassRecovery(e.getKey(), s.invoiced(), s.collected(), s.outstanding(), s.recoveryRate());
                 })
                 .sorted(Comparator.comparing(ClassRecovery::classId))
@@ -78,7 +82,7 @@ class SchoolBillingStatsProviderAdapter implements SchoolBillingStatsProvider {
                 .collect(Collectors.groupingBy(Invoice::getPeriodLabel))
                 .entrySet().stream()
                 .map(e -> {
-                    BillingStats s = computeStats(e.getValue());
+                    BillingStats s = computeStats(e.getValue(), payrollDeductionByInvoice);
                     return new PeriodRecovery(e.getKey(), s.invoiced(), s.collected(), s.outstanding(), s.recoveryRate());
                 })
                 .sorted(Comparator.comparing(PeriodRecovery::periodLabel))
@@ -94,7 +98,7 @@ class SchoolBillingStatsProviderAdapter implements SchoolBillingStatsProvider {
                 .map(e -> new TopDebtor(e.getKey(), studentClassId(invoices, e.getKey(), feeIdToClassId), e.getValue()))
                 .toList();
 
-        return new RecoveryBreakdown(computeStats(invoices), byClass, byPeriod, topDebtors);
+        return new RecoveryBreakdown(computeStats(invoices, payrollDeductionByInvoice), byClass, byPeriod, topDebtors);
     }
 
     @Override
@@ -217,11 +221,23 @@ class SchoolBillingStatsProviderAdapter implements SchoolBillingStatsProvider {
      * fois le même argent (l'encaissement d'origine sur l'ancienne facture, ET son report automatique
      * sur la nouvelle) — mais seule l'exclusion du facturé/impayé a changé ici, pas cette soustraction,
      * déjà correcte.
+     *
+     * <p>{@code payrollDeductionByInvoice} (§retour fondateur : "l'écart de caisse augmente à chaque
+     * paie") : {@code Invoice#getPaidAmount} ne distingue pas un vrai paiement au guichet d'un
+     * règlement "avantage personnel" répercuté depuis la paie (jamais de l'argent physiquement
+     * encaissé, voir {@code SchoolCollectionStatsProvider#payrollDeductionAmountsByInvoice}) — sans
+     * cette soustraction, "collected" était gonflé du même montant que {@code collectedTotal} côté
+     * tableau de bord, déjà corrigé.</p>
      */
-    private BillingStats computeStats(List<Invoice> invoices) {
+    private BillingStats computeStats(List<Invoice> invoices, Map<Long, BigDecimal> payrollDeductionByInvoice) {
         List<Invoice> active = invoices.stream().filter(i -> i.getStatus() != InvoiceStatus.CANCELLED).toList();
         BigDecimal invoiced = sum(active, Invoice::getTotalAmount);
-        BigDecimal collected = sum(invoices, Invoice::getPaidAmount).subtract(sum(invoices, Invoice::getCreditedAmount));
+        BigDecimal payrollDeductionSettled = invoices.stream()
+                .filter(i -> i.getId() != null)
+                .map(i -> payrollDeductionByInvoice.getOrDefault(i.getId(), BigDecimal.ZERO))
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+        BigDecimal collected = sum(invoices, Invoice::getPaidAmount).subtract(sum(invoices, Invoice::getCreditedAmount))
+                .subtract(payrollDeductionSettled);
         BigDecimal outstanding = sum(active, Invoice::getRemainingBalance);
         BigDecimal recoveryRate = invoiced.signum() == 0 ? BigDecimal.ZERO
                 : collected.multiply(HUNDRED).divide(invoiced, 2, RoundingMode.HALF_UP);

@@ -19,6 +19,8 @@ import gn.lacaeducation.billing.domain.Installment;
 import gn.lacaeducation.billing.domain.Invoice;
 import gn.lacaeducation.billing.domain.InvoiceStatus;
 import gn.lacaeducation.billing.domain.SchoolFee;
+import gn.lacaeducation.payments.SchoolCollectionStatsProvider;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
@@ -29,9 +31,11 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.List;
+import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -44,7 +48,15 @@ class SchoolBillingStatsProviderAdapterTest {
     @Mock ExemptionRepository exemptionRepository;
     @Mock InstallmentRepository installmentRepository;
     @Mock EnrollmentQueryPort enrollmentQueryPort;
+    @Mock SchoolCollectionStatsProvider collectionStatsProvider;
     @InjectMocks SchoolBillingStatsProviderAdapter adapter;
+
+    @BeforeEach
+    void defaultNoPayrollDeductionSettlement() {
+        // La plupart des tests n'ont aucune retenue "avantage personnel" à soustraire — lenient pour
+        // éviter une erreur "unnecessary stubbing" sur ces tests-là.
+        lenient().when(collectionStatsProvider.payrollDeductionAmountsByInvoice(any())).thenReturn(Map.of());
+    }
 
     private Invoice inv(String total, String paid, String remaining, InvoiceStatus status) {
         return Invoice.builder().totalAmount(new BigDecimal(total)).paidAmount(new BigDecimal(paid))
@@ -325,5 +337,25 @@ class SchoolBillingStatsProviderAdapterTest {
     @Test
     void writtenOffAmountByStudent_emptyStudentIds_returnsEmptyMap() {
         assertThat(adapter.writtenOffAmountByStudent(9L, 1L, List.of())).isEmpty();
+    }
+
+    /** Régression réelle (§retour fondateur : "l'écart de caisse augmente à chaque paie") : une
+     * facture réglée en partie par retenue "avantage personnel" (jamais de l'argent physiquement
+     * encaissé, voir PAYROLL_DEDUCTION) ne doit pas gonfler "collected" — ce montant doit être
+     * soustrait, comme un crédit reporté. */
+    @Test
+    void billingStats_payrollDeductionSettlement_excludedFromCollected() {
+        Invoice invoice = Invoice.builder().id(42L).totalAmount(new BigDecimal("80000"))
+                .paidAmount(new BigDecimal("80000")).remainingBalance(BigDecimal.ZERO)
+                .status(InvoiceStatus.PAID).build();
+        when(invoiceRepository.findByTenantId(9L)).thenReturn(List.of(invoice));
+        when(collectionStatsProvider.payrollDeductionAmountsByInvoice(9L))
+                .thenReturn(Map.of(42L, new BigDecimal("30000")));
+
+        BillingStats s = adapter.billingStats(9L);
+
+        assertThat(s.invoiced()).isEqualByComparingTo("80000");
+        // 80 000 payés, moins 30 000 réglés par retenue salariale (jamais encaissés) = 50 000.
+        assertThat(s.collected()).isEqualByComparingTo("50000");
     }
 }
