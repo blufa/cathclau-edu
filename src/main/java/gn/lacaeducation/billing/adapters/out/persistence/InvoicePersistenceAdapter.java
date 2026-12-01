@@ -22,6 +22,9 @@ class InvoicePersistenceAdapter implements InvoiceRepository {
     @Override public boolean existsByStudentIdAndFeeId(Long studentId, Long feeId) { return jpa.existsByStudentIdAndFeeId(studentId, feeId); }
     @Override public boolean existsByStudentIdAndInstallmentId(Long studentId, Long installmentId) { return jpa.existsByStudentIdAndInstallmentId(studentId, installmentId); }
     @Override public boolean existsByStudentIdAndInstallmentIdAndPeriodLabel(Long studentId, Long installmentId, String periodLabel) { return jpa.existsByStudentIdAndInstallmentIdAndPeriodLabel(studentId, installmentId, periodLabel); }
+    @Override public boolean existsByStudentIdAndFeeIdAndStatusNot(Long studentId, Long feeId, InvoiceStatus status) { return jpa.existsByStudentIdAndFeeIdAndStatusNot(studentId, feeId, status); }
+    @Override public boolean existsByStudentIdAndInstallmentIdAndStatusNot(Long studentId, Long installmentId, InvoiceStatus status) { return jpa.existsByStudentIdAndInstallmentIdAndStatusNot(studentId, installmentId, status); }
+    @Override public boolean existsByStudentIdAndInstallmentIdAndPeriodLabelAndStatusNot(Long studentId, Long installmentId, String periodLabel, InvoiceStatus status) { return jpa.existsByStudentIdAndInstallmentIdAndPeriodLabelAndStatusNot(studentId, installmentId, periodLabel, status); }
     @Override public void deleteById(Long id) { jpa.deleteById(id); }
     @Override public boolean existsById(Long id) { return jpa.existsById(id); }
 }

@@ -133,9 +133,13 @@ public class ClassTransferInvoiceListener {
         BigDecimal remaining = credit;
         for (SchoolFee fee : newFees) {
             if (remaining.signum() <= 0) break;
-            // Idempotence (même garde que EnrollmentInvoiceListener) : si une facture pour ce frais
-            // existe déjà pour cet élève, on ne la recrée pas une deuxième fois.
-            if (invoiceUseCase.existsByStudentIdAndFeeId(event.studentId(), fee.getId())) continue;
+            // Idempotence (même garde que EnrollmentInvoiceListener) : si une facture ACTIVE pour ce
+            // frais existe déjà pour cet élève, on ne la recrée pas une deuxième fois — mais une
+            // facture déjà ANNULÉE (ex. un transfert précédent vers CETTE MÊME classe, puis reparti
+            // ailleurs, puis de retour ici) ne doit jamais bloquer la régénération, sans quoi le
+            // crédit à reporter ne peut plus jamais s'appliquer (§retour comptable réel, transfert
+            // A→B→A entre deux sections : "remboursement" fantôme à chaque retour).
+            if (invoiceUseCase.existsActiveByStudentIdAndFeeId(event.studentId(), fee.getId())) continue;
             Invoice newInvoice = invoiceUseCase.create(new CreateInvoiceCommand(
                     fee.getTenantId(), event.studentId(), fee.getId(), null, fee.getAmount(), event.academicYearId()));
             if (newInvoice == null) {

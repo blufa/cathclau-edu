@@ -209,7 +209,7 @@ class ClassTransferInvoiceListenerTest {
 
         SchoolFee newEnrollmentFee = SchoolFee.builder().id(32L).tenantId(10L).classId(21L).type(FeeType.ENROLLMENT).amount(new BigDecimal("200000")).build();
         when(schoolFeeRepository.findByClassIdAndType(21L, FeeType.ENROLLMENT)).thenReturn(List.of(newEnrollmentFee));
-        when(invoiceUseCase.existsByStudentIdAndFeeId(7L, 32L)).thenReturn(false);
+        when(invoiceUseCase.existsActiveByStudentIdAndFeeId(7L, 32L)).thenReturn(false);
 
         Invoice newInvoice = Invoice.builder().id(400L).totalAmount(new BigDecimal("200000")).remainingBalance(new BigDecimal("200000")).build();
         when(invoiceUseCase.create(any(InvoiceUseCase.CreateInvoiceCommand.class))).thenReturn(newInvoice);
@@ -248,7 +248,7 @@ class ClassTransferInvoiceListenerTest {
         // est moins chère.
         SchoolFee newEnrollmentFee = SchoolFee.builder().id(32L).tenantId(10L).classId(21L).type(FeeType.ENROLLMENT).amount(new BigDecimal("70000")).build();
         when(schoolFeeRepository.findByClassIdAndType(21L, FeeType.ENROLLMENT)).thenReturn(List.of(newEnrollmentFee));
-        when(invoiceUseCase.existsByStudentIdAndFeeId(7L, 32L)).thenReturn(false);
+        when(invoiceUseCase.existsActiveByStudentIdAndFeeId(7L, 32L)).thenReturn(false);
 
         Invoice newInvoice = Invoice.builder().id(400L).totalAmount(new BigDecimal("70000")).remainingBalance(new BigDecimal("70000")).build();
         when(invoiceUseCase.create(new InvoiceUseCase.CreateInvoiceCommand(10L, 7L, 32L, null, new BigDecimal("70000"), 99L)))
