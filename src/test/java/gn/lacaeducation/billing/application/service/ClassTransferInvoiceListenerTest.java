@@ -69,12 +69,41 @@ class ClassTransferInvoiceListenerTest {
     @Test
     void noOldMonthlyInvoices_doesNothing() {
         when(schoolFeeRepository.findByClassIdAndType(20L, FeeType.MONTHLY)).thenReturn(List.of());
+        // Nouvelle classe non plus configurée en MENSUALITE : rien à générer (comportement inchangé
+        // dans ce cas précis — voir noOldMonthlyInvoices_butNewClassHasFee_stillGeneratesFreshInvoices
+        // pour le nouveau comportement quand la nouvelle classe EST configurée).
+        when(schoolFeeRepository.findByClassIdAndType(21L, FeeType.MONTHLY)).thenReturn(List.of());
         when(invoiceUseCase.findByStudentId(7L)).thenReturn(List.of());
 
         listener.onEnrollmentClassChanged(event);
 
         verify(invoiceUseCase, never()).voidInvoice(any());
         verify(invoiceUseCase, never()).generateMonthly(any());
+    }
+
+    /** Régression réelle (§retour fondateur, incident production) : un élève transféré AVANT que les
+     * mensualités de son ancienne classe aient jamais été générées (ex. transféré juste après son
+     * inscription) n'a rien à reporter — mais doit quand même obtenir les mensualités de sa NOUVELLE
+     * classe, sans quoi le parent n'a plus aucune case à cocher pour payer. Avant ce correctif, le
+     * retour anticipé empêchait toute génération dans ce cas précis. */
+    @Test
+    void noOldMonthlyInvoices_butNewClassHasFee_stillGeneratesFreshInvoices() {
+        when(schoolFeeRepository.findByClassIdAndType(20L, FeeType.MONTHLY)).thenReturn(List.of());
+        when(invoiceUseCase.findByStudentId(7L)).thenReturn(List.of());
+
+        SchoolFee newFee = SchoolFee.builder().id(4L).tenantId(10L).classId(21L).type(FeeType.MONTHLY).build();
+        when(schoolFeeRepository.findByClassIdAndType(21L, FeeType.MONTHLY)).thenReturn(List.of(newFee));
+        Invoice newInv = Invoice.builder().id(200L).installmentId(1L).totalAmount(new BigDecimal("90000")).remainingBalance(new BigDecimal("90000")).build();
+        when(invoiceUseCase.generateMonthly(any(GenerateMonthlyCommand.class)))
+                .thenReturn(new InvoiceUseCase.GenerateMonthlyResult(List.of(newInv), List.of()));
+
+        listener.onEnrollmentClassChanged(event);
+
+        verify(invoiceUseCase, never()).voidInvoice(any());
+        verify(invoiceUseCase).generateMonthly(new GenerateMonthlyCommand(10L, 7L, 4L, 99L));
+        // Aucun crédit à reporter (rien n'existait avant) — jamais d'appel applyCredit ni de surplus.
+        verify(invoiceUseCase, never()).applyCredit(any(), any(), any());
+        verify(classTransferRefundUseCase, never()).record(any(), any(), any(), any(), any(), any());
     }
 
     @Test
@@ -175,6 +204,7 @@ class ClassTransferInvoiceListenerTest {
     @Test
     void doesNotTouchAnnexInvoices_otherThanMonthlyOrEnrollment() {
         when(schoolFeeRepository.findByClassIdAndType(20L, FeeType.MONTHLY)).thenReturn(List.of());
+        when(schoolFeeRepository.findByClassIdAndType(21L, FeeType.MONTHLY)).thenReturn(List.of());
         when(schoolFeeRepository.findByClassIdAndType(20L, FeeType.ENROLLMENT)).thenReturn(List.of());
         when(schoolFeeRepository.findByClassIdAndType(20L, FeeType.RE_ENROLLMENT)).thenReturn(List.of());
 
@@ -199,6 +229,7 @@ class ClassTransferInvoiceListenerTest {
     @Test
     void voidsOldEnrollmentInvoiceAndCarriesForwardCredit() {
         when(schoolFeeRepository.findByClassIdAndType(20L, FeeType.MONTHLY)).thenReturn(List.of());
+        when(schoolFeeRepository.findByClassIdAndType(21L, FeeType.MONTHLY)).thenReturn(List.of());
         SchoolFee oldEnrollmentFee = SchoolFee.builder().id(31L).tenantId(10L).classId(20L).type(FeeType.ENROLLMENT).build();
         when(schoolFeeRepository.findByClassIdAndType(20L, FeeType.ENROLLMENT)).thenReturn(List.of(oldEnrollmentFee));
         when(schoolFeeRepository.findByClassIdAndType(20L, FeeType.RE_ENROLLMENT)).thenReturn(List.of());
@@ -209,7 +240,7 @@ class ClassTransferInvoiceListenerTest {
 
         SchoolFee newEnrollmentFee = SchoolFee.builder().id(32L).tenantId(10L).classId(21L).type(FeeType.ENROLLMENT).amount(new BigDecimal("200000")).build();
         when(schoolFeeRepository.findByClassIdAndType(21L, FeeType.ENROLLMENT)).thenReturn(List.of(newEnrollmentFee));
-        when(invoiceUseCase.existsByStudentIdAndFeeId(7L, 32L)).thenReturn(false);
+        when(invoiceUseCase.existsActiveByStudentIdAndFeeId(7L, 32L)).thenReturn(false);
 
         Invoice newInvoice = Invoice.builder().id(400L).totalAmount(new BigDecimal("200000")).remainingBalance(new BigDecimal("200000")).build();
         when(invoiceUseCase.create(any(InvoiceUseCase.CreateInvoiceCommand.class))).thenReturn(newInvoice);
@@ -235,6 +266,7 @@ class ClassTransferInvoiceListenerTest {
     @Test
     void sameFeeScheduleBothClasses_matchesSameFeeTypeAndNeverFlagsPhantomSurplus() {
         when(schoolFeeRepository.findByClassIdAndType(20L, FeeType.MONTHLY)).thenReturn(List.of());
+        when(schoolFeeRepository.findByClassIdAndType(21L, FeeType.MONTHLY)).thenReturn(List.of());
         SchoolFee oldEnrollmentFee = SchoolFee.builder().id(31L).tenantId(10L).classId(20L).type(FeeType.ENROLLMENT).build();
         when(schoolFeeRepository.findByClassIdAndType(20L, FeeType.ENROLLMENT)).thenReturn(List.of(oldEnrollmentFee));
         when(schoolFeeRepository.findByClassIdAndType(20L, FeeType.RE_ENROLLMENT)).thenReturn(List.of());
@@ -248,7 +280,7 @@ class ClassTransferInvoiceListenerTest {
         // est moins chère.
         SchoolFee newEnrollmentFee = SchoolFee.builder().id(32L).tenantId(10L).classId(21L).type(FeeType.ENROLLMENT).amount(new BigDecimal("70000")).build();
         when(schoolFeeRepository.findByClassIdAndType(21L, FeeType.ENROLLMENT)).thenReturn(List.of(newEnrollmentFee));
-        when(invoiceUseCase.existsByStudentIdAndFeeId(7L, 32L)).thenReturn(false);
+        when(invoiceUseCase.existsActiveByStudentIdAndFeeId(7L, 32L)).thenReturn(false);
 
         Invoice newInvoice = Invoice.builder().id(400L).totalAmount(new BigDecimal("70000")).remainingBalance(new BigDecimal("70000")).build();
         when(invoiceUseCase.create(new InvoiceUseCase.CreateInvoiceCommand(10L, 7L, 32L, null, new BigDecimal("70000"), 99L)))
@@ -265,6 +297,7 @@ class ClassTransferInvoiceListenerTest {
     @Test
     void newClassHasNoEnrollmentFee_voidsOldButDoesNotGenerate() {
         when(schoolFeeRepository.findByClassIdAndType(20L, FeeType.MONTHLY)).thenReturn(List.of());
+        when(schoolFeeRepository.findByClassIdAndType(21L, FeeType.MONTHLY)).thenReturn(List.of());
         SchoolFee oldEnrollmentFee = SchoolFee.builder().id(31L).tenantId(10L).classId(20L).type(FeeType.ENROLLMENT).build();
         when(schoolFeeRepository.findByClassIdAndType(20L, FeeType.ENROLLMENT)).thenReturn(List.of(oldEnrollmentFee));
         when(schoolFeeRepository.findByClassIdAndType(20L, FeeType.RE_ENROLLMENT)).thenReturn(List.of());

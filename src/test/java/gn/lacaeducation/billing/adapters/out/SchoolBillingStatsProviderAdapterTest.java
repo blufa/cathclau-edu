@@ -19,6 +19,8 @@ import gn.lacaeducation.billing.domain.Installment;
 import gn.lacaeducation.billing.domain.Invoice;
 import gn.lacaeducation.billing.domain.InvoiceStatus;
 import gn.lacaeducation.billing.domain.SchoolFee;
+import gn.lacaeducation.payments.SchoolCollectionStatsProvider;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
@@ -29,9 +31,11 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.List;
+import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -44,7 +48,15 @@ class SchoolBillingStatsProviderAdapterTest {
     @Mock ExemptionRepository exemptionRepository;
     @Mock InstallmentRepository installmentRepository;
     @Mock EnrollmentQueryPort enrollmentQueryPort;
+    @Mock SchoolCollectionStatsProvider collectionStatsProvider;
     @InjectMocks SchoolBillingStatsProviderAdapter adapter;
+
+    @BeforeEach
+    void defaultNoPayrollDeductionSettlement() {
+        // La plupart des tests n'ont aucune retenue "avantage personnel" à soustraire — lenient pour
+        // éviter une erreur "unnecessary stubbing" sur ces tests-là.
+        lenient().when(collectionStatsProvider.payrollDeductionAmountsByInvoice(any())).thenReturn(Map.of());
+    }
 
     private Invoice inv(String total, String paid, String remaining, InvoiceStatus status) {
         return Invoice.builder().totalAmount(new BigDecimal(total)).paidAmount(new BigDecimal(paid))
@@ -325,5 +337,54 @@ class SchoolBillingStatsProviderAdapterTest {
     @Test
     void writtenOffAmountByStudent_emptyStudentIds_returnsEmptyMap() {
         assertThat(adapter.writtenOffAmountByStudent(9L, 1L, List.of())).isEmpty();
+    }
+
+    /** Régression réelle (§retour fondateur : "l'écart de caisse augmente à chaque paie") : une
+     * facture réglée en partie par retenue "avantage personnel" (jamais de l'argent physiquement
+     * encaissé, voir PAYROLL_DEDUCTION) ne doit pas gonfler "collected" — ce montant doit être
+     * soustrait, comme un crédit reporté. */
+    @Test
+    void billingStats_payrollDeductionSettlement_excludedFromCollected() {
+        Invoice invoice = Invoice.builder().id(42L).totalAmount(new BigDecimal("80000"))
+                .paidAmount(new BigDecimal("80000")).remainingBalance(BigDecimal.ZERO)
+                .status(InvoiceStatus.PAID).build();
+        when(invoiceRepository.findByTenantId(9L)).thenReturn(List.of(invoice));
+        when(collectionStatsProvider.payrollDeductionAmountsByInvoice(9L))
+                .thenReturn(Map.of(42L, new BigDecimal("30000")));
+
+        BillingStats s = adapter.billingStats(9L);
+
+        assertThat(s.invoiced()).isEqualByComparingTo("80000");
+        // 80 000 payés, moins 30 000 réglés par retenue salariale (jamais encaissés) = 50 000.
+        assertThat(s.collected()).isEqualByComparingTo("50000");
+    }
+
+    /** Régression réelle (§retour fondateur) : même biais que ci-dessus, trouvé sur un troisième
+     * écran — "Recettes d'inscription · Encaissées" (Inscriptions & rentrée) sommait encore
+     * paidAmount−creditedAmount sans jamais soustraire un règlement par retenue salariale. */
+    @Test
+    void enrollmentReceipts_excludesPayrollDeductionSettlement_includesOnlyEnrollmentAndReEnrollmentFees() {
+        SchoolFee enrollmentFee = SchoolFee.builder().id(70L).tenantId(9L).type(FeeType.ENROLLMENT).build();
+        SchoolFee reEnrollmentFee = SchoolFee.builder().id(71L).tenantId(9L).type(FeeType.RE_ENROLLMENT).build();
+        SchoolFee monthlyFee = SchoolFee.builder().id(72L).tenantId(9L).type(FeeType.MONTHLY).build();
+        when(schoolFeeRepository.findByTenantId(9L)).thenReturn(List.of(enrollmentFee, reEnrollmentFee, monthlyFee));
+
+        Invoice enrollmentPaidViaPayroll = Invoice.builder().id(1L).feeId(70L)
+                .totalAmount(new BigDecimal("70000")).paidAmount(new BigDecimal("70000")).build();
+        Invoice reEnrollmentPaidCash = Invoice.builder().id(2L).feeId(71L)
+                .totalAmount(new BigDecimal("60000")).paidAmount(new BigDecimal("60000")).build();
+        // Jamais compté : pas un frais d'inscription/réinscription, même payé.
+        Invoice monthlyPaid = Invoice.builder().id(3L).feeId(72L)
+                .totalAmount(new BigDecimal("90000")).paidAmount(new BigDecimal("90000")).build();
+        when(invoiceRepository.findByTenantId(9L)).thenReturn(List.of(enrollmentPaidViaPayroll, reEnrollmentPaidCash, monthlyPaid));
+        when(collectionStatsProvider.payrollDeductionAmountsByInvoice(9L))
+                .thenReturn(Map.of(1L, new BigDecimal("70000")));
+
+        BigDecimal result = adapter.enrollmentReceipts(9L);
+
+        // Seule la réinscription (60 000, réglée en espèces) compte — l'inscription a été réglée
+        // intégralement par retenue salariale (jamais de l'argent physiquement reçu), la mensualité
+        // n'est pas un frais d'inscription.
+        assertThat(result).isEqualByComparingTo("60000");
     }
 }

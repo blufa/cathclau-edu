@@ -69,7 +69,7 @@ class InvoiceServiceTest {
         when(installmentRepository.findByFeeId(3L)).thenReturn(java.util.List.of(
                 gn.lacaeducation.billing.domain.Installment.builder()
                         .id(1L).feeId(3L).label("Septembre").amount(new BigDecimal("100")).build()));
-        when(repo.existsByStudentIdAndInstallmentId(7L, 1L)).thenReturn(false);
+        when(repo.existsByStudentIdAndInstallmentIdAndStatusNot(7L, 1L, InvoiceStatus.CANCELLED)).thenReturn(false);
         when(exemptionUseCase.computeApplicable(7L, gn.lacaeducation.billing.domain.FeeType.MONTHLY))
                 .thenReturn(new ApplicableExemption(new BigDecimal("5"), "Cas social", false, BigDecimal.ZERO, null));
         when(repo.save(any(Invoice.class))).thenAnswer(i -> i.getArgument(0));
@@ -97,7 +97,7 @@ class InvoiceServiceTest {
         when(installmentRepository.findByFeeId(3L)).thenReturn(java.util.List.of(
                 gn.lacaeducation.billing.domain.Installment.builder()
                         .id(1L).feeId(3L).label("Septembre").amount(new BigDecimal("50")).build()));
-        when(repo.existsByStudentIdAndInstallmentId(7L, 1L)).thenReturn(false);
+        when(repo.existsByStudentIdAndInstallmentIdAndStatusNot(7L, 1L, InvoiceStatus.CANCELLED)).thenReturn(false);
         when(exemptionUseCase.computeApplicable(7L, gn.lacaeducation.billing.domain.FeeType.TRANSPORT))
                 .thenReturn(new ApplicableExemption(new BigDecimal("10"), "Exonération transport", false, BigDecimal.ZERO, null));
         when(repo.save(any(Invoice.class))).thenAnswer(i -> i.getArgument(0));
@@ -120,7 +120,7 @@ class InvoiceServiceTest {
         when(installmentRepository.findByFeeId(3L)).thenReturn(java.util.List.of(
                 gn.lacaeducation.billing.domain.Installment.builder()
                         .id(1L).feeId(3L).label("Septembre").amount(new BigDecimal("100")).build()));
-        when(repo.existsByStudentIdAndInstallmentId(7L, 1L)).thenReturn(false);
+        when(repo.existsByStudentIdAndInstallmentIdAndStatusNot(7L, 1L, InvoiceStatus.CANCELLED)).thenReturn(false);
         when(repo.save(any(Invoice.class))).thenAnswer(i -> i.getArgument(0));
 
         var invoices = service().generateMonthly(
@@ -414,7 +414,7 @@ class InvoiceServiceTest {
                 gn.lacaeducation.billing.domain.Installment.builder()
                         .id(1L).feeId(3L).label("Trimestre 1").amount(new BigDecimal("300"))
                         .months(java.util.List.of("2026-09", "2026-10", "2026-11")).build()));
-        when(repo.existsByStudentIdAndInstallmentIdAndPeriodLabel(eq(7L), eq(1L), any())).thenReturn(false);
+        when(repo.existsByStudentIdAndInstallmentIdAndPeriodLabelAndStatusNot(eq(7L), eq(1L), any(), any())).thenReturn(false);
         when(repo.save(any(Invoice.class))).thenAnswer(i -> i.getArgument(0));
 
         var invoices = service().generateMonthly(
@@ -437,7 +437,7 @@ class InvoiceServiceTest {
                 gn.lacaeducation.billing.domain.Installment.builder()
                         .id(1L).feeId(3L).label("Trimestre 1").amount(new BigDecimal("300"))
                         .months(java.util.List.of("2026-09", "2026-10", "2026-11")).build()));
-        when(repo.existsByStudentIdAndInstallmentId(7L, 1L)).thenReturn(false);
+        when(repo.existsByStudentIdAndInstallmentIdAndStatusNot(7L, 1L, InvoiceStatus.CANCELLED)).thenReturn(false);
         when(repo.save(any(Invoice.class))).thenAnswer(i -> i.getArgument(0));
 
         var invoices = service().generateMonthly(
@@ -446,6 +446,29 @@ class InvoiceServiceTest {
         assertThat(invoices).hasSize(1);
         assertThat(invoices.get(0).getTotalAmount()).isEqualByComparingTo("300");
         assertThat(invoices.get(0).getPeriodLabel()).isEqualTo("Trimestre 1");
+    }
+
+    /** Régression réelle (§retour fondateur, transfert A→B→A entre deux sections de même niveau) : une
+     * facture déjà ANNULÉE pour cette échéance (le passage précédent dans cette même classe) ne doit
+     * JAMAIS bloquer la régénération — sinon {@link ClassTransferInvoiceListener} ne peut plus jamais
+     * réappliquer le crédit transféré en revenant dans cette classe, compté à tort comme un
+     * "remboursement" alors qu'aucun prix n'a changé. */
+    @Test
+    void generateMonthly_priorCancelledInvoiceForSameInstallment_stillRegenerates() {
+        when(enrollmentQueryPort.hasActiveEnrollment(7L)).thenReturn(true);
+        when(installmentRepository.findByFeeId(3L)).thenReturn(java.util.List.of(
+                gn.lacaeducation.billing.domain.Installment.builder()
+                        .id(1L).feeId(3L).label("Tranche 1").amount(new BigDecimal("300")).build()));
+        // La facture ANNULÉE existe bel et bien (passage précédent dans cette classe) — mais plus
+        // aucune facture ACTIVE pour cette échéance.
+        when(repo.existsByStudentIdAndInstallmentIdAndStatusNot(7L, 1L, InvoiceStatus.CANCELLED)).thenReturn(false);
+        when(repo.save(any(Invoice.class))).thenAnswer(i -> i.getArgument(0));
+
+        var invoices = service().generateMonthly(
+                new gn.lacaeducation.billing.application.port.in.InvoiceUseCase.GenerateMonthlyCommand(1L, 7L, 3L, 99L)).created();
+
+        assertThat(invoices).hasSize(1);
+        assertThat(invoices.get(0).getTotalAmount()).isEqualByComparingTo("300");
     }
 
     // ── generateSelectedInstallments (§billing, retour comptable) : transport facturé au mois, à la
@@ -465,7 +488,7 @@ class InvoiceServiceTest {
                 gn.lacaeducation.billing.domain.Installment.builder()
                         .id(2L).feeId(9L).label("Octobre").amount(new BigDecimal("30000"))
                         .dueDate(java.time.LocalDate.of(2026, 10, 5)).build()));
-        when(repo.existsByStudentIdAndInstallmentId(7L, 2L)).thenReturn(false);
+        when(repo.existsByStudentIdAndInstallmentIdAndStatusNot(7L, 2L, InvoiceStatus.CANCELLED)).thenReturn(false);
         when(repo.save(any(Invoice.class))).thenAnswer(i -> i.getArgument(0));
 
         var result = service().generateSelectedInstallments(
@@ -474,7 +497,7 @@ class InvoiceServiceTest {
 
         assertThat(result.created()).hasSize(1);
         assertThat(result.created().get(0).getPeriodLabel()).isEqualTo("Octobre");
-        verify(repo, never()).existsByStudentIdAndInstallmentId(7L, 1L);
+        verify(repo, never()).existsByStudentIdAndInstallmentIdAndStatusNot(7L, 1L, InvoiceStatus.CANCELLED);
     }
 
     @Test
@@ -490,7 +513,7 @@ class InvoiceServiceTest {
                 gn.lacaeducation.billing.domain.Installment.builder()
                         .id(3L).feeId(9L).label("Novembre").amount(new BigDecimal("30000"))
                         .dueDate(java.time.LocalDate.of(2026, 11, 5)).build()));
-        when(repo.existsByStudentIdAndInstallmentId(any(), any())).thenReturn(false);
+        when(repo.existsByStudentIdAndInstallmentIdAndStatusNot(any(), any(), any())).thenReturn(false);
         when(repo.save(any(Invoice.class))).thenAnswer(i -> i.getArgument(0));
 
         var result = service().generateSelectedInstallments(
@@ -509,7 +532,7 @@ class InvoiceServiceTest {
                 gn.lacaeducation.billing.domain.Installment.builder()
                         .id(1L).feeId(9L).label("Septembre").amount(new BigDecimal("30000"))
                         .dueDate(java.time.LocalDate.of(2026, 9, 5)).build()));
-        when(repo.existsByStudentIdAndInstallmentId(7L, 1L)).thenReturn(true);
+        when(repo.existsByStudentIdAndInstallmentIdAndStatusNot(7L, 1L, InvoiceStatus.CANCELLED)).thenReturn(true);
 
         var result = service().generateSelectedInstallments(
                 new gn.lacaeducation.billing.application.port.in.InvoiceUseCase.GenerateMonthlyCommand(1L, 7L, 9L, 99L),
@@ -886,7 +909,7 @@ class InvoiceServiceTest {
         when(installmentRepository.findByFeeId(3L)).thenReturn(java.util.List.of(
                 gn.lacaeducation.billing.domain.Installment.builder()
                         .id(1L).feeId(3L).label("Septembre").amount(new BigDecimal("100")).build()));
-        when(repo.existsByStudentIdAndInstallmentId(7L, 1L)).thenReturn(false);
+        when(repo.existsByStudentIdAndInstallmentIdAndStatusNot(7L, 1L, InvoiceStatus.CANCELLED)).thenReturn(false);
         when(exemptionUseCase.computeApplicable(7L, gn.lacaeducation.billing.domain.FeeType.MONTHLY))
                 .thenReturn(new ApplicableExemption(new BigDecimal("100"), "Direction — 100%", true, BigDecimal.ZERO, null));
 
@@ -911,7 +934,7 @@ class InvoiceServiceTest {
         when(installmentRepository.findByFeeId(3L)).thenReturn(java.util.List.of(
                 gn.lacaeducation.billing.domain.Installment.builder()
                         .id(1L).feeId(3L).label("Septembre").amount(new BigDecimal("100")).build()));
-        when(repo.existsByStudentIdAndInstallmentId(7L, 1L)).thenReturn(false);
+        when(repo.existsByStudentIdAndInstallmentIdAndStatusNot(7L, 1L, InvoiceStatus.CANCELLED)).thenReturn(false);
         when(exemptionUseCase.computeApplicable(7L, gn.lacaeducation.billing.domain.FeeType.MONTHLY))
                 .thenReturn(new ApplicableExemption(new BigDecimal("30"), "Prise en charge partielle", false, BigDecimal.ZERO, null));
         when(repo.save(any(Invoice.class))).thenAnswer(i -> i.getArgument(0));
@@ -935,7 +958,7 @@ class InvoiceServiceTest {
         when(installmentRepository.findByFeeId(3L)).thenReturn(java.util.List.of(
                 gn.lacaeducation.billing.domain.Installment.builder()
                         .id(1L).feeId(3L).label("Septembre").amount(new BigDecimal("100")).build()));
-        when(repo.existsByStudentIdAndInstallmentId(7L, 1L)).thenReturn(false);
+        when(repo.existsByStudentIdAndInstallmentIdAndStatusNot(7L, 1L, InvoiceStatus.CANCELLED)).thenReturn(false);
         when(staffChildBenefitUseCase.isStaffChild(7L)).thenReturn(true);
         when(repo.save(any(Invoice.class))).thenAnswer(i -> i.getArgument(0));
 
@@ -960,7 +983,7 @@ class InvoiceServiceTest {
         when(installmentRepository.findByFeeId(3L)).thenReturn(java.util.List.of(
                 gn.lacaeducation.billing.domain.Installment.builder()
                         .id(1L).feeId(3L).label("Septembre").amount(new BigDecimal("100")).build()));
-        when(repo.existsByStudentIdAndInstallmentId(7L, 1L)).thenReturn(false);
+        when(repo.existsByStudentIdAndInstallmentIdAndStatusNot(7L, 1L, InvoiceStatus.CANCELLED)).thenReturn(false);
         when(exemptionUseCase.computeApplicable(7L, gn.lacaeducation.billing.domain.FeeType.MONTHLY))
                 .thenReturn(new ApplicableExemption(new BigDecimal("20"), "Cas social", false, BigDecimal.ZERO, null));
         when(repo.save(any(Invoice.class))).thenAnswer(i -> i.getArgument(0));
@@ -986,7 +1009,7 @@ class InvoiceServiceTest {
         when(installmentRepository.findByFeeId(3L)).thenReturn(java.util.List.of(
                 gn.lacaeducation.billing.domain.Installment.builder()
                         .id(1L).feeId(3L).label("Septembre").amount(new BigDecimal("100")).build()));
-        when(repo.existsByStudentIdAndInstallmentId(7L, 1L)).thenReturn(false);
+        when(repo.existsByStudentIdAndInstallmentIdAndStatusNot(7L, 1L, InvoiceStatus.CANCELLED)).thenReturn(false);
         when(staffChildBenefitUseCase.isStaffChild(7L)).thenReturn(true);
         when(repo.save(any(Invoice.class))).thenAnswer(i -> i.getArgument(0));
 
@@ -1008,7 +1031,7 @@ class InvoiceServiceTest {
         when(installmentRepository.findByFeeId(3L)).thenReturn(java.util.List.of(
                 gn.lacaeducation.billing.domain.Installment.builder()
                         .id(1L).feeId(3L).label("Septembre").amount(new BigDecimal("100")).build()));
-        when(repo.existsByStudentIdAndInstallmentId(7L, 1L)).thenReturn(false);
+        when(repo.existsByStudentIdAndInstallmentIdAndStatusNot(7L, 1L, InvoiceStatus.CANCELLED)).thenReturn(false);
         when(staffChildBenefitUseCase.isStaffChild(7L)).thenReturn(false);
         when(repo.save(any(Invoice.class))).thenAnswer(i -> i.getArgument(0));
 
@@ -1093,6 +1116,29 @@ class InvoiceServiceTest {
 
         assertThat(inv).isNull();
         verify(repo, never()).save(any());
+        // Régression réelle (§retour fondateur) : sans facture, InvoicePaidEvent ne se déclenchera
+        // jamais pour cet élève — son inscription resterait PENDING indéfiniment sans ce second
+        // déclencheur (voir EnrollmentValidationOnPaymentListener#onEnrollmentFeeFullyExempted).
+        verify(eventPublisher).publishEvent(new gn.lacaeducation.billing.application.event.EnrollmentFeeFullyExemptedEvent(10L, 7L, 3L));
+    }
+
+    @Test
+    void create_totalExemption_onMonthlyFee_doesNotPublishEnrollmentFeeFullyExemptedEvent() {
+        // Le nouvel événement est scopé aux frais d'inscription/réinscription — une mensualité
+        // entièrement exonérée (cas déjà couvert ailleurs) ne doit jamais déclencher une validation
+        // d'inscription, sans rapport avec ce frais.
+        when(schoolFeeRepository.findById(3L)).thenReturn(Optional.of(
+                gn.lacaeducation.billing.domain.SchoolFee.builder().id(3L)
+                        .type(gn.lacaeducation.billing.domain.FeeType.MONTHLY).build()));
+        when(exemptionUseCase.computeApplicable(7L, gn.lacaeducation.billing.domain.FeeType.MONTHLY))
+                .thenReturn(new ApplicableExemption(new BigDecimal("100"), "Exonération totale", false,
+                        BigDecimal.ZERO, null));
+
+        Invoice inv = service().create(new CreateInvoiceCommand(10L, 7L, 3L, "FAC-1", new BigDecimal("100000"), 99L));
+
+        assertThat(inv).isNull();
+        verify(eventPublisher, never())
+                .publishEvent(any(gn.lacaeducation.billing.application.event.EnrollmentFeeFullyExemptedEvent.class));
     }
 
     // ── findFullyExemptedDanglingInvoices (§retour comptable, nettoyage des factures fantômes créées
@@ -1448,5 +1494,17 @@ class InvoiceServiceTest {
         service().applyStaffBenefitRemainderPayment(7L, java.time.LocalDate.of(2026, 10, 1), "Octobre 2026", BigDecimal.ZERO);
 
         verifyNoInteractions(payrollDeductionReceiptApi);
+    }
+
+    /** Régression réelle (§retour fondateur, transfert A→B→A entre deux sections) :
+     * {@code existsActiveByStudentIdAndFeeId} doit ignorer une facture déjà ANNULÉE du même frais
+     * (ex. le passage précédent dans cette même classe) — sans ça, {@link ClassTransferInvoiceListener}
+     * ne pouvait plus jamais réappliquer le crédit transféré, compté à tort comme un "remboursement". */
+    @Test
+    void existsActiveByStudentIdAndFeeId_delegatesExcludingCancelled() {
+        when(repo.existsByStudentIdAndFeeIdAndStatusNot(7L, 32L, InvoiceStatus.CANCELLED)).thenReturn(false);
+
+        assertThat(service().existsActiveByStudentIdAndFeeId(7L, 32L)).isFalse();
+        verify(repo).existsByStudentIdAndFeeIdAndStatusNot(7L, 32L, InvoiceStatus.CANCELLED);
     }
 }

@@ -180,6 +180,26 @@ class InscriptionServiceTest {
                 .isInstanceOf(ConflictException.class);
     }
 
+    /** §retour fondateur, incident réel en production : la suppression physique d'une inscription ne
+     * prévient aucun autre module, contrairement à {@link InscriptionService#cancel} — ce test vérifie
+     * seulement que l'événement de garde-fou est publié AVANT la suppression (le veto lui-même, côté
+     * billing, est testé séparément). */
+    @Test
+    void delete_publishesDeletionRequestedEventBeforeDeleting() {
+        Enrollment e = Enrollment.builder().id(1L).studentId(10L).classId(20L).academicYearId(30L).build();
+        when(enrollmentRepository.findById(1L)).thenReturn(Optional.of(e));
+
+        service.delete(1L);
+
+        var captor = ArgumentCaptor.forClass(
+                gn.lacaeducation.students.application.event.EnrollmentDeletionRequestedEvent.class);
+        verify(eventPublisher).publishEvent(captor.capture());
+        assertThat(captor.getValue().studentId()).isEqualTo(10L);
+        assertThat(captor.getValue().classId()).isEqualTo(20L);
+        assertThat(captor.getValue().academicYearId()).isEqualTo(30L);
+        verify(enrollmentRepository).deleteById(1L);
+    }
+
     @Test
     void cancel_setsStatusCancelled() {
         Enrollment pending = Enrollment.builder().id(1L).status(EnrollmentStatus.PENDING).build();

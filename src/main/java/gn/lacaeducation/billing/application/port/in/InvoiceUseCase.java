@@ -44,6 +44,10 @@ public interface InvoiceUseCase {
     List<Invoice> findByTenantIdAndAcademicYearId(Long tenantId, Long academicYearId);
     List<Invoice> findByFeeId(Long feeId);
     boolean existsByStudentIdAndFeeId(Long studentId, Long feeId);
+    /** Comme ci-dessus, mais EXCLUANT les factures déjà ANNULÉES — à utiliser pour décider si une
+     * NOUVELLE facture doit être régénérée (ex. transfert de classe), jamais pour éviter un simple
+     * doublon actif (voir {@code InvoiceRepository#existsByStudentIdAndFeeIdAndStatusNot}). */
+    boolean existsActiveByStudentIdAndFeeId(Long studentId, Long feeId);
     Invoice applyPayment(Long invoiceId, BigDecimal amount);
     /**
      * Variante utilisée par un paiement groupé (guichet — plusieurs factures réglées en un seul

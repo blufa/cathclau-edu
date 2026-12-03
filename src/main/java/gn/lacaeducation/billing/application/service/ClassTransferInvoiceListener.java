@@ -133,9 +133,13 @@ public class ClassTransferInvoiceListener {
         BigDecimal remaining = credit;
         for (SchoolFee fee : newFees) {
             if (remaining.signum() <= 0) break;
-            // Idempotence (même garde que EnrollmentInvoiceListener) : si une facture pour ce frais
-            // existe déjà pour cet élève, on ne la recrée pas une deuxième fois.
-            if (invoiceUseCase.existsByStudentIdAndFeeId(event.studentId(), fee.getId())) continue;
+            // Idempotence (même garde que EnrollmentInvoiceListener) : si une facture ACTIVE pour ce
+            // frais existe déjà pour cet élève, on ne la recrée pas une deuxième fois — mais une
+            // facture déjà ANNULÉE (ex. un transfert précédent vers CETTE MÊME classe, puis reparti
+            // ailleurs, puis de retour ici) ne doit jamais bloquer la régénération, sans quoi le
+            // crédit à reporter ne peut plus jamais s'appliquer (§retour comptable réel, transfert
+            // A→B→A entre deux sections : "remboursement" fantôme à chaque retour).
+            if (invoiceUseCase.existsActiveByStudentIdAndFeeId(event.studentId(), fee.getId())) continue;
             Invoice newInvoice = invoiceUseCase.create(new CreateInvoiceCommand(
                     fee.getTenantId(), event.studentId(), fee.getId(), null, fee.getAmount(), event.academicYearId()));
             if (newInvoice == null) {
@@ -168,27 +172,39 @@ public class ClassTransferInvoiceListener {
                 .filter(i -> i.getFeeId() != null && oldMonthlyFeeIds.contains(i.getFeeId()))
                 .toList();
 
-        if (oldInvoices.isEmpty()) {
-            log.info("Transfert de classe : aucune facture de mensualité à reporter pour l'élève id={} "
-                    + "(ancienne classe id={})", event.studentId(), event.oldClassId());
-            return;
-        }
-
         BigDecimal credit = oldInvoices.stream()
                 .map(Invoice::getPaidAmount)
                 .filter(Objects::nonNull)
                 .reduce(BigDecimal.ZERO, BigDecimal::add);
 
-        oldInvoices.forEach(i -> invoiceUseCase.voidInvoice(i.getId()));
-        log.info("Transfert de classe : {} facture(s) de mensualité annulée(s) pour l'élève id={}, crédit à reporter={}",
-                oldInvoices.size(), event.studentId(), credit);
+        // §retour fondateur, incident réel en production : un élève transféré AVANT que les
+        // mensualités de son ancienne classe aient jamais été générées (ex. transféré juste après son
+        // inscription, avant que le comptable ait cliqué "Générer les mensualités") n'avait ALORS
+        // RIEN à reporter — mais sortait auparavant en retour anticipé ici, SANS jamais générer non
+        // plus les mensualités de la nouvelle classe : le parent se retrouvait sans aucune case à
+        // cocher pour payer, les tranches n'existant simplement nulle part. Il faut désormais toujours
+        // continuer vers la génération pour la nouvelle classe, crédit=0 ou pas.
+        if (oldInvoices.isEmpty()) {
+            log.info("Transfert de classe : aucune facture de mensualité à reporter pour l'élève id={} "
+                    + "(ancienne classe id={}) — génération directe pour la nouvelle classe.",
+                    event.studentId(), event.oldClassId());
+        } else {
+            oldInvoices.forEach(i -> invoiceUseCase.voidInvoice(i.getId()));
+            log.info("Transfert de classe : {} facture(s) de mensualité annulée(s) pour l'élève id={}, crédit à reporter={}",
+                    oldInvoices.size(), event.studentId(), credit);
+        }
 
         List<SchoolFee> newFees = schoolFeeRepository.findByClassIdAndType(event.newClassId(), FeeType.MONTHLY);
         if (newFees.isEmpty()) {
-            log.warn("Transfert de classe : aucun frais MENSUALITE configuré pour la nouvelle classe id={} ; "
-                            + "crédit de {} non reporté pour l'élève id={} — à régulariser manuellement.",
-                    event.newClassId(), credit, event.studentId());
-            publishSurplus(oldInvoices.get(0).getTenantId(), event, credit);
+            if (credit.signum() > 0) {
+                log.warn("Transfert de classe : aucun frais MENSUALITE configuré pour la nouvelle classe id={} ; "
+                                + "crédit de {} non reporté pour l'élève id={} — à régulariser manuellement.",
+                        event.newClassId(), credit, event.studentId());
+                publishSurplus(oldInvoices.get(0).getTenantId(), event, credit);
+            } else {
+                log.info("Transfert de classe : aucun frais MENSUALITE configuré pour la nouvelle classe id={} ; "
+                        + "rien à générer pour l'élève id={}.", event.newClassId(), event.studentId());
+            }
             return;
         }
         SchoolFee newFee = newFees.get(0);

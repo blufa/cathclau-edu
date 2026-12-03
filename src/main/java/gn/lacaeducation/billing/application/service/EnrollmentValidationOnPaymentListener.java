@@ -1,5 +1,6 @@
 package gn.lacaeducation.billing.application.service;
 
+import gn.lacaeducation.billing.application.event.EnrollmentFeeFullyExemptedEvent;
 import gn.lacaeducation.billing.application.event.InvoicePaidEvent;
 import gn.lacaeducation.billing.application.port.out.InvoiceRepository;
 import gn.lacaeducation.billing.application.port.out.SchoolFeeRepository;
@@ -17,6 +18,12 @@ import org.springframework.transaction.annotation.Transactional;
  * enrollment fee is entirely paid (partial payments leave the enrollment PENDING). Re-enrollment was
  * missing here until now: its invoice (FeeType.RE_ENROLLMENT — see EnrollmentInvoiceListener) settled
  * fine, but the enrollment itself stayed PENDING forever since this listener silently ignored it.
+ *
+ * <p>§retour fondateur, incident réel en production : plusieurs élèves exonérés à 100% (frais
+ * d'inscription/réinscription) sont restés PENDING indéfiniment — {@link #onEnrollmentFeeFullyExempted}
+ * couvre ce cas : aucune facture n'est jamais créée pour eux (voir {@code InvoiceService#create}), donc
+ * {@link #onInvoicePaid} ci-dessus ne se déclenche jamais ; une exonération totale doit valider
+ * l'inscription tout aussi sûrement qu'un paiement intégral.</p>
  */
 @Slf4j
 @Component
@@ -38,6 +45,16 @@ public class EnrollmentValidationOnPaymentListener {
                 log.info("Enrollment fee fully paid (invoice id={}): validated enrollment for student id={} class id={}",
                         event.invoiceId(), event.studentId(), fee.getClassId());
             });
+        });
+    }
+
+    @EventListener
+    @Transactional
+    public void onEnrollmentFeeFullyExempted(EnrollmentFeeFullyExemptedEvent event) {
+        schoolFeeRepository.findById(event.feeId()).ifPresent(fee -> {
+            enrollmentValidationApi.validatePaidEnrollment(event.studentId(), fee.getClassId());
+            log.info("Enrollment fee fully exempted (fee id={}): validated enrollment for student id={} class id={}",
+                    event.feeId(), event.studentId(), fee.getClassId());
         });
     }
 }
