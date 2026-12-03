@@ -12,6 +12,10 @@ interface InvoiceJpaRepository extends JpaRepository<InvoiceJpaEntity, Long> {
     boolean existsByStudentIdAndFeeId(Long studentId, Long feeId);
     boolean existsByStudentIdAndInstallmentId(Long studentId, Long installmentId);
     boolean existsByStudentIdAndInstallmentIdAndPeriodLabel(Long studentId, Long installmentId, String periodLabel);
+    boolean existsByStudentIdAndFeeIdAndStatusNot(Long studentId, Long feeId, InvoiceStatus status);
+    boolean existsByStudentIdAndInstallmentIdAndStatusNot(Long studentId, Long installmentId, InvoiceStatus status);
+    boolean existsByStudentIdAndInstallmentIdAndPeriodLabelAndStatusNot(
+            Long studentId, Long installmentId, String periodLabel, InvoiceStatus status);
     List<InvoiceJpaEntity> findByFeeId(Long feeId);
     List<InvoiceJpaEntity> findByInstallmentId(Long installmentId);
 }

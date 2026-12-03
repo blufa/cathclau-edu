@@ -11,6 +11,7 @@ import gn.lacaeducation.students.application.event.EnrollmentAbandonedEvent;
 import gn.lacaeducation.students.application.event.EnrollmentCancelledEvent;
 import gn.lacaeducation.students.application.event.EnrollmentClassChangedEvent;
 import gn.lacaeducation.students.application.event.EnrollmentCreatedEvent;
+import gn.lacaeducation.students.application.event.EnrollmentDeletionRequestedEvent;
 import gn.lacaeducation.students.application.event.EnrollmentValidatedEvent;
 import gn.lacaeducation.students.application.port.in.EnrollmentUseCase;
 import gn.lacaeducation.students.ClassCapacityPort;
@@ -263,8 +264,21 @@ public class InscriptionService implements EnrollmentUseCase, EnrollmentValidati
                 .toList();
     }
 
+    /** §retour fondateur, incident réel en production : une inscription supprimée par erreur (plutôt
+     * qu'annulée, voir {@link #cancel}) puis recréée a laissé un jeu de factures fantômes derrière
+     * elle — jamais nettoyées, puisqu'une suppression physique ne prévient aucun autre module,
+     * contrairement à {@link #cancel}/{@link #abandon}. {@link EnrollmentDeletionRequestedEvent} est
+     * publié de façon SYNCHRONE avant la suppression : un éventuel veto (facture déjà présente pour
+     * cette année scolaire, voir {@code EnrollmentDeletionGuardListener} côté billing) remonte comme
+     * exception et bloque la suppression — {@link #cancel} (statut, jamais de suppression physique)
+     * reste la bonne façon de corriger une inscription dans ce cas. */
     @Override
-    public void delete(Long id) { enrollmentRepository.deleteById(id); }
+    public void delete(Long id) {
+        Enrollment e = load(id);
+        eventPublisher.publishEvent(new EnrollmentDeletionRequestedEvent(
+                null, e.getStudentId(), e.getClassId(), e.getAcademicYearId()));
+        enrollmentRepository.deleteById(id);
+    }
 
     private void requireNoActiveEnrollment(Long studentId, Long academicYearId) {
         if (enrollmentRepository.existsActiveForStudentYear(studentId, academicYearId)) {

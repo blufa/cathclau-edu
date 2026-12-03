@@ -87,4 +87,12 @@ public interface SchoolBillingStatsProvider {
      * recouvrement (ex. élève abandonné, voir EnrollmentAbandonedInvoiceListener) — ce qui a déjà été
      * encaissé n'entre jamais dans ce montant. */
     Map<Long, BigDecimal> writtenOffAmountByStudent(Long tenantId, Long academicYearId, List<Long> studentIds);
+
+    /** Montant RÉELLEMENT encaissé (jamais une retenue "avantage personnel" sur salaire, voir
+     * {@code gn.lacaeducation.payments.domain.PaymentChannel#PAYROLL_DEDUCTION}) sur les factures
+     * d'inscription/réinscription (§retour fondateur : "Recettes d'inscription · Encaissées" comptait
+     * encore ce règlement non-cash comme de l'argent reçu — même biais déjà corrigé sur l'État
+     * financier et les écrans de recouvrement, trouvé sur un troisième écran). {@code paidAmount −
+     * creditedAmount − montant réglé par retenue salariale}, jamais le total brut facturé. */
+    BigDecimal enrollmentReceipts(Long tenantId);
 }

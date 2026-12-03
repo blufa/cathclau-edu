@@ -76,4 +76,42 @@ class SchoolCollectionStatsProviderAdapterTest {
 
         assertThat(result).isEqualByComparingTo("300000");
     }
+
+    /** Régression réelle (§retour fondateur : "la caisse ne correspond pas, l'écart augmente à chaque
+     * paie") : un paiement {@code PAYROLL_DEDUCTION} (retenue "avantage personnel" répercutée sur la
+     * facture d'un enfant de salarié) n'est jamais de l'argent physiquement encaissé — il ne doit
+     * jamais gonfler l'encaissé réel, même si son statut est SUCCEEDED. */
+    @Test
+    void collectedTotal_excludesPayrollDeductionSettlements_neverRealCash() {
+        Payment cash = Payment.builder().tenantId(10L).amount(new BigDecimal("300000"))
+                .status(PaymentStatus.SUCCEEDED).channel(PaymentChannel.CASH)
+                .paidAt(LocalDateTime.of(2026, 11, 2, 9, 0)).build();
+        Payment payrollDeduction = Payment.builder().tenantId(10L).amount(new BigDecimal("80000"))
+                .status(PaymentStatus.SUCCEEDED).channel(PaymentChannel.PAYROLL_DEDUCTION)
+                .paidAt(LocalDateTime.of(2026, 11, 30, 17, 0)).build();
+        when(paymentRepository.findByTenantIdAndStatus(10L, PaymentStatus.SUCCEEDED))
+                .thenReturn(List.of(cash, payrollDeduction));
+
+        BigDecimal result = adapter.collectedTotal(10L, 2026, 11);
+
+        assertThat(result).isEqualByComparingTo("300000");
+    }
+
+    @Test
+    void monthlyCollections_excludesPayrollDeductionSettlements() {
+        Payment cash = Payment.builder().tenantId(10L).amount(new BigDecimal("300000"))
+                .status(PaymentStatus.SUCCEEDED).channel(PaymentChannel.CASH)
+                .paidAt(LocalDateTime.now()).build();
+        Payment payrollDeduction = Payment.builder().tenantId(10L).amount(new BigDecimal("80000"))
+                .status(PaymentStatus.SUCCEEDED).channel(PaymentChannel.PAYROLL_DEDUCTION)
+                .paidAt(LocalDateTime.now()).build();
+        when(paymentRepository.findByTenantIdAndStatus(10L, PaymentStatus.SUCCEEDED))
+                .thenReturn(List.of(cash, payrollDeduction));
+
+        List<gn.lacaeducation.payments.SchoolCollectionStatsProvider.MonthlyCollection> result =
+                adapter.monthlyCollections(10L, 1);
+
+        assertThat(result).hasSize(1);
+        assertThat(result.get(0).amount()).isEqualByComparingTo("300000");
+    }
 }

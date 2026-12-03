@@ -3,6 +3,7 @@ package gn.lacaeducation.payments;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.List;
+import java.util.Map;
 
 /**
  * API publique du module payments pour le reporting financier (§10.2) : historique des encaissements
@@ -29,4 +30,11 @@ public interface SchoolCollectionStatsProvider {
     record DailyCollectionLine(Long paymentId, Long studentId, BigDecimal amount, String channel, String reference) {}
 
     List<DailyCollectionLine> dailyCollectionLines(Long tenantId, LocalDate date);
+
+    /** API publique pour le module {@code billing} (§retour fondateur : "l'écart de caisse augmente
+     * à chaque paie") : montant réglé par retenue "avantage personnel" ({@link
+     * gn.lacaeducation.payments.domain.PaymentChannel#PAYROLL_DEDUCTION}, jamais de l'argent
+     * physiquement encaissé) par facture — {@code billing} l'utilise pour exclure ce montant de son
+     * propre "collecté" ({@code Invoice#getPaidAmount}, qui ne distingue pas la source du règlement). */
+    Map<Long, BigDecimal> payrollDeductionAmountsByInvoice(Long tenantId);
 }

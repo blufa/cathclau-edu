@@ -43,4 +43,21 @@ public class ClassTransferRefundController {
     public ClassTransferRefund markRefunded(@PathVariable Long id) {
         return useCase.markRefunded(id);
     }
+
+    @Operation(summary = "Retenter le report en crédit de ce surplus sur les factures encore dues de "
+            + "l'élève (régularisation après correctif) — ne touche jamais un surplus réel, seulement "
+            + "les cas où une facture peut maintenant l'absorber")
+    @PreAuthorize("hasAuthority('facture:update')")
+    @PostMapping("/{id}/reessayer")
+    public ClassTransferRefundUseCase.RetryResult retryCredit(@PathVariable Long id) {
+        return useCase.retryCredit(id);
+    }
+
+    @Operation(summary = "Retenter le report en crédit de TOUS les surplus en attente (régularisation "
+            + "en masse après correctif)")
+    @PreAuthorize("hasAuthority('facture:update')")
+    @PostMapping("/reessayer-tout")
+    public List<ClassTransferRefundUseCase.RetryResult> retryAllPending() {
+        return useCase.retryAllPending();
+    }
 }

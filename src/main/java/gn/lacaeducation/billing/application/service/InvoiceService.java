@@ -1,4 +1,5 @@
 package gn.lacaeducation.billing.application.service;
+import gn.lacaeducation.billing.application.event.EnrollmentFeeFullyExemptedEvent;
 import gn.lacaeducation.billing.application.event.InvoiceGeneratedEvent;
 import gn.lacaeducation.billing.application.event.InvoiceIssuedEvent;
 import gn.lacaeducation.billing.application.event.InvoicePaidEvent;
@@ -199,6 +200,9 @@ public class InvoiceService implements InvoiceUseCase {
         if (discount.source() != null && netAmount.signum() <= 0) {
             log.info("Facture non créée (exonération totale) pour l'élève id={} frais id={} montant={} — {}",
                     c.studentId(), c.feeId(), grossAmount, discount.reason());
+            if ((feeType == FeeType.ENROLLMENT || feeType == FeeType.RE_ENROLLMENT) && c.feeId() != null) {
+                eventPublisher.publishEvent(new EnrollmentFeeFullyExemptedEvent(c.tenantId(), c.studentId(), c.feeId()));
+            }
             return null;
         }
         Invoice inv = repo.save(Invoice.builder().tenantId(c.tenantId()).studentId(c.studentId()).feeId(c.feeId())
@@ -249,15 +253,22 @@ public class InvoiceService implements InvoiceUseCase {
                 for (String singleMonth : installmentMonths) {
                     String label = gn.lacaeducation.billing.domain.MonthLabel.frenchLabel(singleMonth);
                     // Idempotence par mois précis : une même échéance multi-mois produit ici plusieurs
-                    // factures pour le même élève, distinguées par leur periodLabel.
-                    if (repo.existsByStudentIdAndInstallmentIdAndPeriodLabel(c.studentId(), installment.getId(), label)) {
+                    // factures pour le même élève, distinguées par leur periodLabel. EXCLUT les
+                    // factures déjà ANNULÉES (§retour comptable réel : un retour vers une classe/section
+                    // déjà facturée auparavant — ex. transfert A→B→A — se retrouvait bloqué pour
+                    // toujours par sa propre facture annulée du passage précédent, le crédit transféré
+                    // ne pouvant alors plus jamais être réappliqué, compté à tort comme un
+                    // "remboursement").
+                    if (repo.existsByStudentIdAndInstallmentIdAndPeriodLabelAndStatusNot(
+                            c.studentId(), installment.getId(), label, InvoiceStatus.CANCELLED)) {
                         continue;
                     }
                     buildAndSaveInvoice(c, academicYearId, installment.getId(), label, perMonth, discount, created, exempted);
                 }
             } else {
-                // Idempotence : on ne recrée pas la facture d'une échéance déjà facturée pour cet élève.
-                if (repo.existsByStudentIdAndInstallmentId(c.studentId(), installment.getId())) {
+                // Idempotence : on ne recrée pas la facture d'une échéance déjà facturée pour cet
+                // élève — jamais si cette facture est déjà ANNULÉE (voir commentaire ci-dessus).
+                if (repo.existsByStudentIdAndInstallmentIdAndStatusNot(c.studentId(), installment.getId(), InvoiceStatus.CANCELLED)) {
                     continue;
                 }
                 buildAndSaveInvoice(c, academicYearId, installment.getId(), installment.getLabel(),
@@ -293,8 +304,10 @@ public class InvoiceService implements InvoiceUseCase {
         List<ExemptedPeriod> exempted = new ArrayList<>();
         for (gn.lacaeducation.billing.domain.Installment installment : selected) {
             // Idempotent : une échéance déjà facturée (ex. cliquée deux fois, ou déjà réglée un mois
-            // précédent) est silencieusement ignorée plutôt que de produire une erreur ou un doublon.
-            if (repo.existsByStudentIdAndInstallmentId(c.studentId(), installment.getId())) continue;
+            // précédent) est silencieusement ignorée plutôt que de produire une erreur ou un doublon —
+            // jamais si cette facture est déjà ANNULÉE (même raison qu'ailleurs dans ce fichier : un
+            // retour vers une classe/section déjà facturée auparavant ne doit jamais rester bloqué).
+            if (repo.existsByStudentIdAndInstallmentIdAndStatusNot(c.studentId(), installment.getId(), InvoiceStatus.CANCELLED)) continue;
             buildAndSaveInvoice(c, academicYearId, installment.getId(), installment.getLabel(), installment.getAmount(), discount, created, exempted);
         }
         log.info("Facturation au mois : {} facture(s) créée(s), {} échéance(s) exonérée(s) à 100% pour l'élève id={} frais id={} (sélection : {})",
@@ -370,6 +383,7 @@ public class InvoiceService implements InvoiceUseCase {
     @Override @Transactional(readOnly=true) public List<Invoice> findByTenantIdAndAcademicYearId(Long t, Long y) { return repo.findByTenantIdAndAcademicYearId(t, y); }
     @Override @Transactional(readOnly=true) public List<Invoice> findByFeeId(Long feeId) { return repo.findByFeeId(feeId); }
     @Override @Transactional(readOnly=true) public boolean existsByStudentIdAndFeeId(Long studentId, Long feeId) { return repo.existsByStudentIdAndFeeId(studentId, feeId); }
+    @Override @Transactional(readOnly=true) public boolean existsActiveByStudentIdAndFeeId(Long studentId, Long feeId) { return repo.existsByStudentIdAndFeeIdAndStatusNot(studentId, feeId, InvoiceStatus.CANCELLED); }
     @Override public Invoice applyPayment(Long invoiceId, BigDecimal amount) {
         return applyPayment(invoiceId, amount, true, null);
     }

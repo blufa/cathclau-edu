@@ -22,4 +22,25 @@ public interface ClassTransferRefundUseCase {
                          java.time.LocalDateTime createdAt) {}
 
     List<PendingRefund> findAllPending();
+
+    /**
+     * Retente le report en crédit d'un surplus en attente (§retour fondateur : plusieurs
+     * "remboursements" fantômes causés par un bug d'idempotence maintenant corrigé —
+     * {@code ClassTransferInvoiceListener}/{@code InvoiceService#generateMonthly} refusaient de
+     * régénérer une facture déjà existante, même ANNULÉE, bloquant silencieusement toute
+     * réapplication). Ne touche JAMAIS un surplus dont l'élève n'est plus, actuellement, dans la
+     * classe {@code newClassId} du transfert (trop risqué de deviner plus loin) ; applique le crédit
+     * sur les factures MONTHLY/ENROLLMENT/RE_ENROLLMENT encore dues de cet élève, dans la limite du
+     * solde de chacune — jamais plus. Un surplus entièrement réabsorbé est supprimé (jamais marqué
+     * "remboursé", aucun argent n'a été rendu) ; un surplus réel (prix réellement différent, aucune
+     * facture à réabsorber) reste intact, inchangé.
+     */
+    record RetryResult(Long refundId, Long studentId, java.math.BigDecimal appliedAmount,
+                       java.math.BigDecimal remainingAmount, String outcome) {}
+
+    RetryResult retryCredit(Long id);
+
+    /** Repasse {@link #retryCredit} sur tous les surplus en attente du tenant courant — pour
+     * régulariser en masse après ce correctif, plutôt qu'un par un. */
+    List<RetryResult> retryAllPending();
 }
