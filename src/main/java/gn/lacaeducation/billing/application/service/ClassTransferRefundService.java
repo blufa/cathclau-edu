@@ -103,6 +103,15 @@ public class ClassTransferRefundService implements ClassTransferRefundUseCase {
             return new RetryResult(id, refund.getStudentId(), BigDecimal.ZERO, refund.getAmount(),
                     "Élève plus dans la classe d'arrivée de ce transfert — à vérifier manuellement.");
         }
+        // §retour fondateur, incident réel en production (Mohamed Aboubacar BANGOURA, deux transferts
+        // A→B→A) : l'ancien bug d'idempotence (voir le correctif precedent, "generateMonthly ne
+        // régénère plus jamais rien dès qu'une facture ANNULÉE du passage précédent existe") avait
+        // empêché pour de bon les factures de la classe d'arrivée d'exister — "Toutes les factures
+        // sont soldées" affiché alors qu'en réalité aucune mensualité/inscription n'a jamais été
+        // recréée pour sa classe actuelle. Les régénère maintenant si besoin (idempotence déjà
+        // corrigée ailleurs) AVANT de chercher une facture où reporter le crédit.
+        ensureCurrentClassInvoicesExist(refund.getStudentId(), currentClassId);
+
         List<Invoice> eligible = invoiceUseCase.findByStudentId(refund.getStudentId()).stream()
                 .filter(i -> i.getStatus() == InvoiceStatus.UNPAID || i.getStatus() == InvoiceStatus.PARTIAL)
                 .filter(i -> i.getFeeId() != null)
@@ -142,5 +151,34 @@ public class ClassTransferRefundService implements ClassTransferRefundUseCase {
     @Override
     public List<RetryResult> retryAllPending() {
         return repo.findPending().stream().map(r -> retryCredit(r.getId())).toList();
+    }
+
+    /** Régénère, pour un frais MENSUALITE/INSCRIPTION/RÉINSCRIPTION de la classe {@code classId},
+     * une facture pour {@code studentId} s'il n'en a AUCUNE active — jamais si une existe déjà (idem
+     * principe que {@code ClassTransferInvoiceListener}, aucun risque de doublon pour ces frais
+     * générés automatiquement par l'application). Ne lève jamais (juste logué) : une configuration
+     * incomplète (ex. aucune échéance définie pour le frais) ne doit pas empêcher la régularisation
+     * des autres frais de cet élève. */
+    private void ensureCurrentClassInvoicesExist(Long studentId, Long classId) {
+        Long academicYearId = enrollmentQueryPort.findActiveAcademicYearId(studentId);
+        for (FeeType type : ELIGIBLE_TYPES) {
+            for (var fee : schoolFeeRepository.findByClassIdAndType(classId, type)) {
+                if (invoiceUseCase.existsActiveByStudentIdAndFeeId(studentId, fee.getId())) continue;
+                try {
+                    if (type == FeeType.MONTHLY) {
+                        invoiceUseCase.generateMonthly(new InvoiceUseCase.GenerateMonthlyCommand(
+                                fee.getTenantId(), studentId, fee.getId(), academicYearId));
+                    } else {
+                        invoiceUseCase.create(new InvoiceUseCase.CreateInvoiceCommand(
+                                fee.getTenantId(), studentId, fee.getId(), null, fee.getAmount(), academicYearId));
+                    }
+                    log.info("Transfert de classe (régularisation) : facture(s) régénérée(s) pour l'élève id={} "
+                            + "frais id={} ({})", studentId, fee.getId(), type);
+                } catch (RuntimeException ex) {
+                    log.warn("Transfert de classe (régularisation) : échec de régénération pour l'élève id={} "
+                            + "frais id={} ({}) : {}", studentId, fee.getId(), type, ex.getMessage());
+                }
+            }
+        }
     }
 }
