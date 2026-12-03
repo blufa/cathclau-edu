@@ -1,8 +1,10 @@
 package gn.lacaeducation.billing.adapters.in.web;
+import gn.lacaeducation.billing.SchoolBillingStatsProvider;
 import gn.lacaeducation.billing.application.port.in.InvoiceUseCase;
 import gn.lacaeducation.billing.domain.Invoice;
 import gn.lacaeducation.billing.domain.InvoiceStatus;
 import gn.lacaeducation.common.PortalAccess;
+import gn.lacaeducation.common.TenantContext;
 import gn.lacaeducation.students.ParentAccessProvider;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -19,6 +21,7 @@ import java.util.List;
 public class InvoiceController {
     private final InvoiceUseCase useCase;
     private final ParentAccessProvider parentAccessProvider;
+    private final SchoolBillingStatsProvider billingStatsProvider;
 
     private void assertParentScope(Jwt jwt, Long studentId) {
         if (jwt == null) return;
@@ -98,6 +101,13 @@ public class InvoiceController {
     @Operation(summary = "Lister les factures d'un établissement filtrées par statut de paiement")
     @PreAuthorize("hasAuthority('facture:read')")
     @GetMapping("/tenant/{tenantId}/status/{status}") public List<Invoice> findByStatus(@PathVariable Long tenantId, @PathVariable InvoiceStatus status) { return useCase.findByTenantIdAndStatus(tenantId, status); }
+    public record EnrollmentReceipts(BigDecimal amount) {}
+    @Operation(summary = "Montant RÉELLEMENT encaissé (jamais une retenue avantage personnel sur salaire) sur les "
+            + "factures d'inscription/réinscription — pour la carte \"Recettes d'inscription\" de l'écran Inscriptions & rentrée")
+    @PreAuthorize("hasAuthority('facture:read')")
+    @GetMapping("/enrollment-receipts") public EnrollmentReceipts enrollmentReceipts() {
+        return new EnrollmentReceipts(billingStatsProvider.enrollmentReceipts(TenantContext.get()));
+    }
     @Operation(summary = "Appliquer un montant de paiement à une facture")
     @PreAuthorize("hasAuthority('paiement:create')")
     @PutMapping("/{id}/payment") public ResponseEntity<Invoice> applyPayment(@PathVariable Long id, @RequestBody PaymentRequest r,

@@ -201,6 +201,26 @@ class SchoolBillingStatsProviderAdapter implements SchoolBillingStatsProvider {
                                 BigDecimal::add)));
     }
 
+    @Override
+    @Transactional(readOnly = true)
+    public BigDecimal enrollmentReceipts(Long tenantId) {
+        java.util.Set<Long> enrollmentFeeIds = schoolFeeRepository.findByTenantId(tenantId).stream()
+                .filter(f -> f.getType() == FeeType.ENROLLMENT || f.getType() == FeeType.RE_ENROLLMENT)
+                .map(SchoolFee::getId)
+                .collect(Collectors.toSet());
+        Map<Long, BigDecimal> payrollDeductionByInvoice = collectionStatsProvider.payrollDeductionAmountsByInvoice(tenantId);
+        return invoiceRepository.findByTenantId(tenantId).stream()
+                .filter(i -> i.getFeeId() != null && enrollmentFeeIds.contains(i.getFeeId()))
+                .map(i -> {
+                    BigDecimal paid = i.getPaidAmount() != null ? i.getPaidAmount() : BigDecimal.ZERO;
+                    BigDecimal credited = i.getCreditedAmount() != null ? i.getCreditedAmount() : BigDecimal.ZERO;
+                    BigDecimal payrollDeducted = i.getId() != null
+                            ? payrollDeductionByInvoice.getOrDefault(i.getId(), BigDecimal.ZERO) : BigDecimal.ZERO;
+                    return paid.subtract(credited).subtract(payrollDeducted);
+                })
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+    }
+
     private Long studentClassId(List<Invoice> invoices, Long studentId, Map<Long, Long> feeIdToClassId) {
         return invoices.stream()
                 .filter(i -> studentId.equals(i.getStudentId()) && i.getFeeId() != null)

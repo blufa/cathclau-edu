@@ -358,4 +358,33 @@ class SchoolBillingStatsProviderAdapterTest {
         // 80 000 payés, moins 30 000 réglés par retenue salariale (jamais encaissés) = 50 000.
         assertThat(s.collected()).isEqualByComparingTo("50000");
     }
+
+    /** Régression réelle (§retour fondateur) : même biais que ci-dessus, trouvé sur un troisième
+     * écran — "Recettes d'inscription · Encaissées" (Inscriptions & rentrée) sommait encore
+     * paidAmount−creditedAmount sans jamais soustraire un règlement par retenue salariale. */
+    @Test
+    void enrollmentReceipts_excludesPayrollDeductionSettlement_includesOnlyEnrollmentAndReEnrollmentFees() {
+        SchoolFee enrollmentFee = SchoolFee.builder().id(70L).tenantId(9L).type(FeeType.ENROLLMENT).build();
+        SchoolFee reEnrollmentFee = SchoolFee.builder().id(71L).tenantId(9L).type(FeeType.RE_ENROLLMENT).build();
+        SchoolFee monthlyFee = SchoolFee.builder().id(72L).tenantId(9L).type(FeeType.MONTHLY).build();
+        when(schoolFeeRepository.findByTenantId(9L)).thenReturn(List.of(enrollmentFee, reEnrollmentFee, monthlyFee));
+
+        Invoice enrollmentPaidViaPayroll = Invoice.builder().id(1L).feeId(70L)
+                .totalAmount(new BigDecimal("70000")).paidAmount(new BigDecimal("70000")).build();
+        Invoice reEnrollmentPaidCash = Invoice.builder().id(2L).feeId(71L)
+                .totalAmount(new BigDecimal("60000")).paidAmount(new BigDecimal("60000")).build();
+        // Jamais compté : pas un frais d'inscription/réinscription, même payé.
+        Invoice monthlyPaid = Invoice.builder().id(3L).feeId(72L)
+                .totalAmount(new BigDecimal("90000")).paidAmount(new BigDecimal("90000")).build();
+        when(invoiceRepository.findByTenantId(9L)).thenReturn(List.of(enrollmentPaidViaPayroll, reEnrollmentPaidCash, monthlyPaid));
+        when(collectionStatsProvider.payrollDeductionAmountsByInvoice(9L))
+                .thenReturn(Map.of(1L, new BigDecimal("70000")));
+
+        BigDecimal result = adapter.enrollmentReceipts(9L);
+
+        // Seule la réinscription (60 000, réglée en espèces) compte — l'inscription a été réglée
+        // intégralement par retenue salariale (jamais de l'argent physiquement reçu), la mensualité
+        // n'est pas un frais d'inscription.
+        assertThat(result).isEqualByComparingTo("60000");
+    }
 }
