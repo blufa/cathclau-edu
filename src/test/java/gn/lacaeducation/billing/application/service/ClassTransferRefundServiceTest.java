@@ -21,6 +21,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.beans.factory.ObjectProvider;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
@@ -48,12 +49,16 @@ class ClassTransferRefundServiceTest {
     @Mock StudentDataProvider studentDataProvider;
     @Mock AcademicsDataProvider academicsDataProvider;
     @Mock InvoiceUseCase invoiceUseCase;
+    @Mock ObjectProvider<InvoiceUseCase> invoiceUseCaseProvider;
     @Mock SchoolFeeRepository schoolFeeRepository;
     @Mock EnrollmentQueryPort enrollmentQueryPort;
     @InjectMocks ClassTransferRefundService service;
 
     @BeforeEach
     void defaultNoFeesConfigured() {
+        // ObjectProvider (pas une injection directe) : casse un cycle Spring réel (voir le champ dans
+        // ClassTransferRefundService) — reste un simple mock à relier explicitement ici.
+        lenient().when(invoiceUseCaseProvider.getObject()).thenReturn(invoiceUseCase);
         // La plupart des tests retryCredit ne concernent pas ensureCurrentClassInvoicesExist (voir
         // ses tests dédiés) — par défaut, aucun frais configuré pour n'importe quelle classe, pour
         // éviter un NullPointerException sur un for-each d'une liste null non stubbée (Mockito
