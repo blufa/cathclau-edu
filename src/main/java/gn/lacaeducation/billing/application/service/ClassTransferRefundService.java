@@ -14,6 +14,7 @@ import gn.lacaeducation.common.ResourceNotFoundException;
 import gn.lacaeducation.students.StudentDataProvider;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -32,7 +33,11 @@ public class ClassTransferRefundService implements ClassTransferRefundUseCase {
     private final ClassTransferRefundRepository repo;
     private final StudentDataProvider studentDataProvider;
     private final AcademicsDataProvider academicsDataProvider;
-    private final InvoiceUseCase invoiceUseCase;
+    // ObjectProvider (pas une injection directe) : casse un cycle Spring — InvoiceService dépend déjà
+    // (via PayrollDeductionReceiptApi → PaymentService → ReceiptService → OpenPdfReceiptGenerator →
+    // BillingPayerDirectoryAdapter) de ClassTransferRefundUseCase, que CE service implémente. Même
+    // principe que SalaryAdvanceService#payrollServiceProvider.
+    private final ObjectProvider<InvoiceUseCase> invoiceUseCaseProvider;
     private final SchoolFeeRepository schoolFeeRepository;
     private final EnrollmentQueryPort enrollmentQueryPort;
     private static final Set<FeeType> ELIGIBLE_TYPES = Set.of(FeeType.MONTHLY, FeeType.ENROLLMENT, FeeType.RE_ENROLLMENT);
@@ -112,6 +117,7 @@ public class ClassTransferRefundService implements ClassTransferRefundUseCase {
         // corrigée ailleurs) AVANT de chercher une facture où reporter le crédit.
         ensureCurrentClassInvoicesExist(refund.getStudentId(), currentClassId);
 
+        InvoiceUseCase invoiceUseCase = invoiceUseCaseProvider.getObject();
         List<Invoice> eligible = invoiceUseCase.findByStudentId(refund.getStudentId()).stream()
                 .filter(i -> i.getStatus() == InvoiceStatus.UNPAID || i.getStatus() == InvoiceStatus.PARTIAL)
                 .filter(i -> i.getFeeId() != null)
@@ -160,6 +166,7 @@ public class ClassTransferRefundService implements ClassTransferRefundUseCase {
      * incomplète (ex. aucune échéance définie pour le frais) ne doit pas empêcher la régularisation
      * des autres frais de cet élève. */
     private void ensureCurrentClassInvoicesExist(Long studentId, Long classId) {
+        InvoiceUseCase invoiceUseCase = invoiceUseCaseProvider.getObject();
         Long academicYearId = enrollmentQueryPort.findActiveAcademicYearId(studentId);
         for (FeeType type : ELIGIBLE_TYPES) {
             for (var fee : schoolFeeRepository.findByClassIdAndType(classId, type)) {
