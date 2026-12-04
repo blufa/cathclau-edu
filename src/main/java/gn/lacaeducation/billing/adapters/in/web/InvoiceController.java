@@ -33,6 +33,7 @@ public class InvoiceController {
     public record CreateRequest(Long tenantId, Long studentId, Long feeId, String reference, BigDecimal totalAmount, Long academicYearId) {}
     public record PaymentRequest(BigDecimal amount) {}
     public record DiscountRequest(BigDecimal amount, String reason) {}
+    public record ReversePaymentRequest(BigDecimal amount) {}
     public record BulkGenerateRequest(Long tenantId, Long classId, Long feeId, Long academicYearId) {}
     public record GenerateMonthlyRequest(Long tenantId, Long studentId, Long feeId, Long academicYearId) {}
     public record GenerateSelectedInstallmentsRequest(Long tenantId, Long studentId, Long feeId, Long academicYearId, List<Long> installmentIds) {}
@@ -123,6 +124,14 @@ public class InvoiceController {
     @Operation(summary = "Appliquer une remise / bourse à une facture (recalcule le reste à payer)")
     @PreAuthorize("hasAuthority('facture:update')")
     @PatchMapping("/{id}/discount") public ResponseEntity<Invoice> applyDiscount(@PathVariable Long id, @RequestBody DiscountRequest r) { return ResponseEntity.ok(useCase.applyDiscount(id, r.amount(), r.reason())); }
+    @Operation(summary = "Enregistrer un remboursement RÉELLEMENT remis en espèces au parent (ex. abonnement "
+            + "transport résilié) — retire ce montant de paidAmount, jamais touché par un transfert de "
+            + "classe ou une annulation. Fait disparaître ce montant d'\"Encaissé\" partout où il compte "
+            + "(tableau de bord, écrans de facturation), puisqu'il n'est physiquement plus en caisse.")
+    @PreAuthorize("hasAuthority('facture:update')")
+    @PatchMapping("/{id}/reverse-payment") public ResponseEntity<Invoice> reversePayment(@PathVariable Long id, @RequestBody ReversePaymentRequest r) {
+        return ResponseEntity.ok(useCase.reversePayment(id, r.amount()));
+    }
     @Operation(summary = "Inclure/exclure une facture précise (enfant de personnel) de la retenue automatique "
             + "sur salaire — ex. un frais annexe facultatif (Maillots, T-shirts, Tenue scolaire) que le "
             + "parent préfère régler lui-même (§payroll, modal \"Détail de la retenue\")")
