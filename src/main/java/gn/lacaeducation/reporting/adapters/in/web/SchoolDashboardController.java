@@ -121,6 +121,7 @@ public class SchoolDashboardController {
         BigDecimal paidPayroll = payrollStatsProvider.cumulativePaidPayroll(tenantId);
         return new CashBalance(collected, expenses, paidPayroll, collected.subtract(expenses).subtract(paidPayroll));
     }
+    // test
 
     @Operation(summary = "Prochaines échéances de paiement des frais (statut PENDING), triées par date limite croissante")
     @PreAuthorize("hasAuthority('dashboard:admin')")
