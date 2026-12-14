@@ -9,6 +9,7 @@ import gn.lacaeducation.billing.SchoolBillingStatsProvider.BillingStats;
 import gn.lacaeducation.billing.SchoolBillingStatsProvider.RecoveryBreakdown;
 import gn.lacaeducation.billing.SchoolBillingStatsProvider.SubsidyStats;
 import gn.lacaeducation.common.TenantContext;
+import gn.lacaeducation.expenses.SchoolExpenseStatsProvider;
 import gn.lacaeducation.grading.SchoolAcademicStatsProvider;
 import gn.lacaeducation.grading.SchoolAcademicStatsProvider.AcademicStats;
 import gn.lacaeducation.payments.SchoolCollectionStatsProvider;
@@ -50,6 +51,7 @@ public class SchoolDashboardController {
     private final SchoolBillingStatsProvider billingStatsProvider;
     private final SchoolCollectionStatsProvider collectionStatsProvider;
     private final SchoolPayrollStatsProvider payrollStatsProvider;
+    private final SchoolExpenseStatsProvider expenseStatsProvider;
     private final TeacherWorkProvider teacherWorkProvider;
     private final StudentAttendanceStatsProvider studentAttendanceStatsProvider;
     private final TeacherPublicInfoProvider teacherPublicInfoProvider;
@@ -99,6 +101,27 @@ public class SchoolDashboardController {
         BillingStats s = billingStatsProvider.billingStats(TenantContext.get());
         return new FinanceDashboard(s.invoiced(), s.collected(), s.outstanding(), s.recoveryRate(), s.unpaidCount());
     }
+
+    /** Argent RÉELLEMENT en caisse, cumulé depuis toujours (§retour fondateur : "ajouter une carte
+     * solde de caisse cumulé" — jusqu'ici calculé à la main avec une calculatrice, en comparant
+     * Encaissé/Dépenses/Paie à chaque fois). {@code collected} exclut déjà les retenues "avantage
+     * personnel" sur salaire (jamais de l'argent physiquement encaissé, voir
+     * SchoolBillingStatsProviderAdapter#billingStats) — {@code balance = collected − expenses −
+     * paidPayroll}, jamais une masse théorique. */
+    public record CashBalance(BigDecimal collected, BigDecimal expenses, BigDecimal paidPayroll, BigDecimal balance) {}
+
+    @Operation(summary = "Solde de caisse cumulé depuis toujours : encaissé réel moins dépenses moins "
+            + "paie réellement sortie (salaires payés + avances sur salaire)")
+    @PreAuthorize("hasAuthority('dashboard:admin')")
+    @GetMapping("/finance/cash-balance")
+    public CashBalance cashBalance() {
+        Long tenantId = TenantContext.get();
+        BigDecimal collected = billingStatsProvider.billingStats(tenantId).collected();
+        BigDecimal expenses = expenseStatsProvider.cumulativeExpenses(tenantId);
+        BigDecimal paidPayroll = payrollStatsProvider.cumulativePaidPayroll(tenantId);
+        return new CashBalance(collected, expenses, paidPayroll, collected.subtract(expenses).subtract(paidPayroll));
+    }
+    // test
 
     @Operation(summary = "Prochaines échéances de paiement des frais (statut PENDING), triées par date limite croissante")
     @PreAuthorize("hasAuthority('dashboard:admin')")

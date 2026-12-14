@@ -106,6 +106,20 @@ class SchoolPayrollStatsProviderAdapter implements SchoolPayrollStatsProvider {
                 due.staff(), advancesTotal, total, paid.total(), collectedTotal, advanceDetails);
     }
 
+    @Override
+    @Transactional(readOnly = true)
+    public BigDecimal cumulativePaidPayroll(Long tenantId) {
+        BigDecimal paidSalaries = payslipRepository.findByTenantId(tenantId).stream()
+                .filter(p -> p.getStatus() == gn.lacaeducation.payroll.domain.PayslipStatus.PAID)
+                .map(Payslip::getNetSalary).filter(Objects::nonNull)
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+        BigDecimal advances = salaryAdvanceService.findByTenant(tenantId).stream()
+                .filter(a -> a.getStatus() != SalaryAdvanceStatus.CANCELLED)
+                .map(SalaryAdvance::getAmount).filter(Objects::nonNull)
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+        return paidSalaries.add(advances);
+    }
+
     private record PayrollBreakdown(BigDecimal maternelle, BigDecimal primary, BigDecimal secondary,
                                      BigDecimal staff, BigDecimal total) {}
 

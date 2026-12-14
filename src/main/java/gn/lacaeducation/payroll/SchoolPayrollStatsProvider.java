@@ -91,4 +91,11 @@ public interface SchoolPayrollStatsProvider {
                                    List<SalaryAdvanceDetail> advances) {}
 
     MonthlyFinancialSummary monthlyFinancialSummary(Long tenantId, int year, int month);
+
+    /** Cumul, depuis toujours, de l'argent RÉELLEMENT sorti de la caisse pour la paie (§retour
+     * fondateur, carte "Solde de caisse cumulé") : fiches de paie marquées payées (tous mois
+     * confondus, jamais une masse théorique) + avances sur salaire accordées non annulées (une avance
+     * EST une sortie de caisse immédiate, remboursée ou non) — même principe que
+     * {@link #monthlyFinancialSummary}, mais sans filtre de mois. */
+    BigDecimal cumulativePaidPayroll(Long tenantId);
 }
