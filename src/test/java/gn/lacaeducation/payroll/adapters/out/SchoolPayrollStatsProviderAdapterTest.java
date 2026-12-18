@@ -204,4 +204,32 @@ class SchoolPayrollStatsProviderAdapterTest {
         assertThat(summary.advances()).hasSize(1);
         assertThat(summary.advances().get(0).className()).isNull();
     }
+
+    /** §retour fondateur, carte "Solde de caisse cumulé" : cumul depuis toujours, tous mois
+     * confondus — jamais limité au mois le plus récent (contrairement à
+     * {@link #monthlyFinancialSummary(Long, int, int)}). */
+    @Test
+    void cumulativePaidPayroll_sumsAllPaidPayslipsAndNonCancelledAdvances_acrossAllMonths() {
+        Payslip octoberPaid = Payslip.builder().id(1L).tenantId(10L).status(PayslipStatus.PAID)
+                .netSalary(new BigDecimal("1200000")).build();
+        Payslip novemberPaid = Payslip.builder().id(2L).tenantId(10L).status(PayslipStatus.PAID)
+                .netSalary(new BigDecimal("1300000")).build();
+        Payslip stillValidated = Payslip.builder().id(3L).tenantId(10L).status(PayslipStatus.VALIDATED)
+                .netSalary(new BigDecimal("900000")).build();
+        when(payslipRepository.findByTenantId(10L)).thenReturn(List.of(octoberPaid, novemberPaid, stillValidated));
+
+        SalaryAdvance active = SalaryAdvance.builder().teacherId(1L).amount(new BigDecimal("150000"))
+                .status(SalaryAdvanceStatus.ACTIVE).build();
+        SalaryAdvance repaid = SalaryAdvance.builder().teacherId(2L).amount(new BigDecimal("100000"))
+                .status(SalaryAdvanceStatus.REPAID).build();
+        SalaryAdvance cancelled = SalaryAdvance.builder().teacherId(3L).amount(new BigDecimal("999999"))
+                .status(SalaryAdvanceStatus.CANCELLED).build();
+        when(salaryAdvanceService.findByTenant(10L)).thenReturn(List.of(active, repaid, cancelled));
+
+        BigDecimal result = adapter.cumulativePaidPayroll(10L);
+
+        // 1 200 000 + 1 300 000 (payé, jamais le VALIDATED non payé) + 150 000 + 100 000 (avances
+        // actives/remboursées, jamais l'annulée).
+        assertThat(result).isEqualByComparingTo("2750000");
+    }
 }
