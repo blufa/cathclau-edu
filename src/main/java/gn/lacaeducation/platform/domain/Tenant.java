@@ -34,6 +34,11 @@ public class Tenant {
     private String email;
     private String website;
     private String director;
+    /** Titre de la personne qui signe les documents pédagogiques (bulletins, fiches de résultat...) —
+     * "Principal" par défaut si vide (comportement historique). On ne peut pas être "Censeur" ET
+     * "Principal" à la fois : un seul titre configurable, jamais les deux en même temps sur un même
+     * document (§retour censeur). Voir les générateurs PDF de {@code gn.lacaeducation.grading}. */
+    private String directorTitle;
     /**
      * Numéro du fondateur/administrateur dédié à la réception des alertes automatiques (écart de
      * caisse, exonération suspecte, présence sans inscription, retard/absence enseignant…) —
@@ -47,6 +52,13 @@ public class Tenant {
      * (son propre numéro). Réglable uniquement par le SUPER_ADMIN (§retour comptable : désactivé par
      * défaut, trop de SMS reçus par le personnel). Voir {@code CommunicationEventListener#notifyFounder}. */
     private boolean notifyStaffOnPayment;
+    /** Une seule note par interrogation (pas de case Orale/Écrite) — pour les écoles (ex. collège
+     * public) où une interrogation ne comporte qu'une seule note écrite. Réglable uniquement par le
+     * SUPER_ADMIN (évite un changement accidentel en cours d'année sur des évaluations déjà
+     * commencées). Désactivé par défaut (comportement Orale/Écrite inchangé). Lu côté professeur via
+     * {@code TenantBrandingController#BrandingResponse}, voir
+     * {@code assessment-editor.tsx#componentLabels}. */
+    private boolean singleGradeEntry;
     /** Numéro d'agrément de l'établissement (mention légale sur les documents officiels). */
     private String accreditationNumber;
     /** Référence de l'autorisation d'ouverture délivrée par le ministère. */

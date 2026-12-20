@@ -361,7 +361,7 @@ class OpenPdfHonorRollGenerator implements HonorRollPdfGenerator {
         PdfPTable rightInner = new PdfPTable(1);
         rightInner.setWidthPercentage(46);
         rightInner.setHorizontalAlignment(Element.ALIGN_RIGHT);
-        PdfPCell roleCell = new PdfPCell(new Phrase("Le Principal", font(SANS_BOLD, FontFactory.HELVETICA_BOLD, 8, WHITE)));
+        PdfPCell roleCell = new PdfPCell(new Phrase("Le " + SchoolPdfHeader.directorTitle(info), font(SANS_BOLD, FontFactory.HELVETICA_BOLD, 8, WHITE)));
         roleCell.setBorder(0);
         roleCell.setHorizontalAlignment(Element.ALIGN_CENTER);
         rightInner.addCell(roleCell);
@@ -516,7 +516,7 @@ class OpenPdfHonorRollGenerator implements HonorRollPdfGenerator {
         rightSign.setBorder(0);
         rightSign.setHorizontalAlignment(Element.ALIGN_RIGHT);
         rightSign.setVerticalAlignment(Element.ALIGN_BOTTOM);
-        Paragraph rightLabel = new Paragraph("Le Principal", font(SANS_BOLD, FontFactory.HELVETICA_BOLD, 8.5f, DARK_TEXT));
+        Paragraph rightLabel = new Paragraph("Le " + SchoolPdfHeader.directorTitle(info), font(SANS_BOLD, FontFactory.HELVETICA_BOLD, 8.5f, DARK_TEXT));
         rightLabel.setAlignment(Element.ALIGN_RIGHT);
         rightSign.addElement(rightLabel);
         if (info != null && info.director() != null && !info.director().isBlank()) {

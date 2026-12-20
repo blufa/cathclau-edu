@@ -116,6 +116,7 @@ public class TenantService implements CreateTenantUseCase, TenantEstablishmentTy
         t.setSchoolName(c.schoolName()); t.setLogo(c.logo()); t.setBrandColor(c.brandColor());
         t.setAddress(c.address()); t.setCity(c.city()); t.setCountry(c.country());
         t.setPhone(c.phone()); t.setPhone2(c.phone2()); t.setEmail(c.email()); t.setWebsite(c.website()); t.setDirector(c.director());
+        t.setDirectorTitle(c.directorTitle());
         t.setFounderPhone(c.founderPhone());
         t.setAccreditationNumber(c.accreditationNumber()); t.setOpeningAuthorization(c.openingAuthorization());
         t.setMotto(c.motto()); t.setSlogan(c.slogan());
@@ -167,6 +168,13 @@ public class TenantService implements CreateTenantUseCase, TenantEstablishmentTy
     public void setNotifyStaffOnPayment(Long id, boolean enabled) {
         Tenant t = findById(id);
         t.setNotifyStaffOnPayment(enabled);
+        tenantRepository.save(t);
+    }
+
+    @Override
+    public void setSingleGradeEntry(Long id, boolean enabled) {
+        Tenant t = findById(id);
+        t.setSingleGradeEntry(enabled);
         tenantRepository.save(t);
     }
 

@@ -71,7 +71,7 @@ public class TenantController {
     public TenantResponse update(@PathVariable Long id, @Valid @RequestBody UpdateTenantRequest req) {
         return TenantResponse.from(tenantUseCase.update(id, new CreateTenantUseCase.UpdateTenantCommand(
                 req.schoolName(), req.logo(), req.brandColor(), req.address(), req.city(),
-                req.country(), req.phone(), req.phone2(), req.email(), req.website(), req.director(), req.founderPhone(),
+                req.country(), req.phone(), req.phone2(), req.email(), req.website(), req.director(), req.directorTitle(), req.founderPhone(),
                 req.accreditationNumber(), req.openingAuthorization(),
                 req.payoutMerchantNumber(), req.payoutOperator(), req.payoutAccountName(),
                 req.motto(), req.slogan(), req.ire(), req.dpeLabel(), req.sousPrefectureLabel(),
@@ -97,6 +97,16 @@ public class TenantController {
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void setNotifyStaffOnPayment(@PathVariable Long id, @RequestParam boolean enabled) {
         tenantUseCase.setNotifyStaffOnPayment(id, enabled);
+    }
+
+    @Operation(summary = "Active/désactive la saisie à une seule note par interrogation (pas de case "
+            + "Orale/Écrite) — pour les écoles (ex. collège public) où une interrogation ne comporte "
+            + "qu'une seule note écrite. Désactivé par défaut.")
+    @PatchMapping("/{id}/single-grade-entry")
+    @PreAuthorize("hasRole('SUPER_ADMIN')")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void setSingleGradeEntry(@PathVariable Long id, @RequestParam boolean enabled) {
+        tenantUseCase.setSingleGradeEntry(id, enabled);
     }
 
     @Operation(summary = "Change tenant status (ACTIVATE | SUSPEND | ARCHIVE) via the lifecycle state machine")

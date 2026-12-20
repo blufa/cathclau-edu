@@ -295,7 +295,11 @@ class OpenPdfMonthlyReportCardGenerator implements MonthlyReportCardPdfGenerator
         if (lines.isEmpty()) {
             lines.add(new Paragraph("—", font(null, FontFactory.HELVETICA_OBLIQUE, 9.5f, TEXT_GREY)));
         }
-        BulletinPremiumChrome.appreciationAndSignature(doc, "Appréciation du censeur", lines, "Le Principal", info);
+        // §retour censeur : "on ne peut pas être censeur et principal à la fois" — même titre
+        // configuré des deux côtés (appréciation ET signature), jamais deux titres différents pour la
+        // même personne.
+        String title = gn.lacaeducation.common.pdf.SchoolPdfHeader.directorTitle(info);
+        BulletinPremiumChrome.appreciationAndSignature(doc, "Appréciation du " + title.toLowerCase(Locale.FRENCH), lines, "Le " + title, info);
     }
 
     /** Ramène une moyenne déjà "gonflée" par le coefficient (voir SubjectSemesterAverage) à une note

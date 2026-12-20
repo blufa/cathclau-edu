@@ -49,7 +49,7 @@ class OpenPdfMonthlyReportCardGeneratorTest {
     void generate_manySubjectsWithAppreciationAndComment_stillProducesValidPdf() {
         when(tenantInfoProvider.findTenantInfo(10L)).thenReturn(Optional.of(
                 new TenantPublicInfo(10L, "École Test", null, null, null, null, null, null, null,
-                        null, null, null, null, null, null, null, null, null, null, null, null, false)));
+                        null, null, null, null, null, null, null, null, null, null, null, null, null, false)));
 
         // 14 matières : au-delà de la plupart des curricula réels (secondaire guinéen), choisi
         // volontairement haut pour prouver que le document tient sur une seule page même dans ce cas.
