@@ -14,6 +14,7 @@ import gn.lacaeducation.common.TenantInfoProvider;
 import gn.lacaeducation.common.TenantPublicInfo;
 import gn.lacaeducation.common.pdf.PremiumPageBackground;
 import gn.lacaeducation.common.pdf.RoundedCellBorder;
+import gn.lacaeducation.common.pdf.SchoolPdfHeader;
 import gn.lacaeducation.grading.application.port.out.AssessmentGradeSheetPdfGenerator;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
@@ -263,7 +264,7 @@ class OpenPdfAssessmentGradeSheetGenerator implements AssessmentGradeSheetPdfGen
         t.setHorizontalAlignment(Element.ALIGN_CENTER);
         t.setSpacingBefore(mm(4));
         signatureCell(t, "L'enseignant(e)", null);
-        signatureCell(t, "Le Principal", info != null ? info.director() : null);
+        signatureCell(t, "Le " + SchoolPdfHeader.directorTitle(info), info != null ? info.director() : null);
         doc.add(t);
     }
 

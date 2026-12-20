@@ -45,7 +45,7 @@ class OpenPdfClassResultSheetGeneratorTest {
     void generate_monthlyWithRowsAndTenantBranding_stillProducesValidPdf() {
         when(tenantInfoProvider.findTenantInfo(10L)).thenReturn(Optional.of(
                 new TenantPublicInfo(10L, "École Test", null, null, null, null, null, null, null,
-                        null, null, null, null, null, null, null, null, null, null, null, null, false)));
+                        null, null, null, null, null, null, null, null, null, null, null, null, null, false)));
 
         List<ResultRow> rows = List.of(
                 new ResultRow("MAT-002", "CAMARA Moussa", BigDecimal.valueOf(16), 1),

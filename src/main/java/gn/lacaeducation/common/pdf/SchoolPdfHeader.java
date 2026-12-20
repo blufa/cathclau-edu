@@ -34,7 +34,20 @@ public final class SchoolPdfHeader {
     private static final String REPUBLIC = "RÉPUBLIQUE DE GUINÉE";
     private static final String MOTTO = "Travail — Justice — Solidarité";
 
+    private static final String DEFAULT_DIRECTOR_TITLE = "Principal";
+
     private SchoolPdfHeader() {}
+
+    /** Titre de la personne qui signe les documents pédagogiques (bulletins, fiches de résultat...) —
+     * "Principal" par défaut si l'école n'a rien configuré (comportement historique). On ne peut pas
+     * être "Censeur" ET "Principal" à la fois (§retour censeur) : un seul titre, jamais deux lignes de
+     * signature pour la même personne sur un même document. */
+    public static String directorTitle(TenantPublicInfo info) {
+        if (info == null || info.directorTitle() == null || info.directorTitle().isBlank()) {
+            return DEFAULT_DIRECTOR_TITLE;
+        }
+        return info.directorTitle();
+    }
 
     /** Renders the branded school header at the top of {@code doc} and returns the brand colour. */
     public static Color render(Document doc, TenantInfoProvider provider, Long tenantId, String documentTitle) {

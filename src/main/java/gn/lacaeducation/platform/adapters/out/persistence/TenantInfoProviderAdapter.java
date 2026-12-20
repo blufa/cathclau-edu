@@ -13,7 +13,7 @@ public class TenantInfoProviderAdapter implements TenantInfoProvider {
         return jpa.findById(tenantId).map(t ->
                 new TenantPublicInfo(t.getId(), t.getSchoolName(), t.getEmail(), t.getPhone(), t.getPhone2(),
                         t.getLogo(), t.getAddress(), t.getCity(), t.getCountry(),
-                        t.getWebsite(), t.getDirector(),
+                        t.getWebsite(), t.getDirector(), t.getDirectorTitle(),
                         t.getAccreditationNumber(), t.getOpeningAuthorization(),
                         t.getBrandColor(),
                         t.getIre(), t.getDpeLabel(), t.getSousPrefectureLabel(), t.getMotto(),

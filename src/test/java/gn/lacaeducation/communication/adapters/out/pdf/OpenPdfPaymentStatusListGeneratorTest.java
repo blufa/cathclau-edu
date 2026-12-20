@@ -43,7 +43,7 @@ class OpenPdfPaymentStatusListGeneratorTest {
     void generate_mixedStatuses_producesValidPdf() {
         when(tenantInfoProvider.findTenantInfo(10L)).thenReturn(Optional.of(
                 new TenantPublicInfo(10L, "École Test", null, null, null, null, null, null, null,
-                        null, null, null, null, null, null, null, null, null, null, null, null, false)));
+                        null, null, null, null, null, null, null, null, null, null, null, null, null, false)));
 
         List<Candidate> candidates = List.of(
                 new Candidate(7L, "Mamadou Camara", "MAT-007", 3L, "CM2 A", Status.OVERDUE,

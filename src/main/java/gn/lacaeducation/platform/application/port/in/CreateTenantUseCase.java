@@ -20,6 +20,9 @@ public interface CreateTenantUseCase {
      * voir {@code SchoolProfileController}) pour qu'une école ne puisse jamais s'auto-activer cette
      * option (§retour comptable). Voir {@code Tenant#notifyStaffOnPayment}. */
     void setNotifyStaffOnPayment(Long id, boolean enabled);
+    /** Réservé au SUPER_ADMIN (évite qu'une école change la forme de saisie d'évaluations déjà
+     * commencées en cours d'année). Voir {@code Tenant#singleGradeEntry}. */
+    void setSingleGradeEntry(Long id, boolean enabled);
     /** Self-service (contrairement à {@link #setNotifyStaffOnPayment}) : l'école active elle-même
      * ce réglage via {@code SchoolProfileController}. Voir {@code Tenant#monthlyCountsAsCours}. */
     void setMonthlyCountsAsCours(Long id, boolean enabled);
@@ -43,6 +46,9 @@ public interface CreateTenantUseCase {
     record UpdateTenantCommand(String schoolName, String logo, String brandColor,
             String address, String city, String country, String phone, String phone2, String email,
             String website, String director,
+            /** Titre de signature des documents pédagogiques ; vide/null = "Principal". Voir
+             * {@code Tenant#directorTitle}. */
+            String directorTitle,
             /** Numéro dédié aux alertes automatiques (fondateur) ; voir {@code Tenant#founderPhone}. */
             String founderPhone,
             String accreditationNumber, String openingAuthorization,

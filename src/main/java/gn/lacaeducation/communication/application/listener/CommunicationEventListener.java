@@ -2,6 +2,7 @@ package gn.lacaeducation.communication.application.listener;
 
 import gn.lacaeducation.academics.AcademicsDataProvider;
 import gn.lacaeducation.attendance.application.event.StudentAbsentEvent;
+import gn.lacaeducation.attendance.application.event.StudentEntryEvent;
 import gn.lacaeducation.attendance.application.event.StudentExitEvent;
 import gn.lacaeducation.attendance.application.event.TeacherAbsentEvent;
 import gn.lacaeducation.attendance.application.event.UndeclaredAttendanceEvent;
@@ -160,30 +161,38 @@ public class CommunicationEventListener {
     }
 
     /**
-     * Seul SMS de présence envoyé au scan (§retour censeur) — au scan de SORTIE uniquement, jamais à
-     * l'entrée : un message combiné donnant l'heure d'entrée ET l'heure de sortie de la journée
-     * ({@code event.checkInTime()} déjà porté par l'événement, voir {@code StudentExitEvent}), plutôt
-     * que deux SMS séparés comme avant (un à l'entrée confirmant l'arrivée, un second à la sortie).
-     * Jamais le nom de la classe dans le message.
+     * SMS au scan d'ENTRÉE (§retour fondateurs : retour à un SMS par scan, entrée ET sortie, plutôt
+     * que le seul SMS combiné à la sortie) — volontairement très court (juste ce que le parent a
+     * besoin de savoir : l'enfant est arrivé, à quelle heure) pour limiter le coût SMS, puisque deux
+     * messages partent maintenant par jour au lieu d'un seul. Jamais le nom de la classe ni la date
+     * (le SMS arrive le jour même) dans le message.
+     */
+    @TransactionalEventListener
+    @Async
+    public void onStudentEntry(StudentEntryEvent event) {
+        studentDataProvider.findStudent(event.studentId()).ifPresent(student -> {
+            String time = event.checkInTime() != null ? event.checkInTime().format(TIME_FMT) : "heure inconnue";
+            Map<String, String> vars = Map.of("nom_eleve", fullName(student), "ecole", schoolName(event.tenantId()));
+            String body = fullName(student) + " arrivé(e) à " + time + ".";
+            dispatch(event.tenantId(), CommunicationReason.GENERAL, "Arrivée à l'école", body, vars, event.studentId());
+        });
+    }
+
+    /**
+     * SMS au scan de SORTIE — symétrique de {@link #onStudentEntry}, aussi court : l'heure d'entrée
+     * n'est plus répétée ici (déjà envoyée dans son propre SMS à l'entrée), seulement l'heure de
+     * sortie et la durée passée à l'école ce jour-là. Jamais le nom de la classe ni la date.
      */
     @TransactionalEventListener
     @Async
     public void onStudentExit(StudentExitEvent event) {
         studentDataProvider.findStudent(event.studentId()).ifPresent(student -> {
-            String className = academicsDataProvider.findClass(event.classId()).map(c -> c.label()).orElse("N/A");
-            String date = event.date() != null ? event.date().format(DATE_FMT) : "N/A";
-            String entryTime = event.checkInTime() != null ? event.checkInTime().format(TIME_FMT) : null;
-            String exitTime = event.checkOutTime() != null ? event.checkOutTime().format(TIME_FMT) : null;
+            String exitTime = event.checkOutTime() != null ? event.checkOutTime().format(TIME_FMT) : "heure inconnue";
             String duration = formatDuration(event.minutesAtSchool());
-            Map<String, String> vars = Map.of(
-                    "nom_eleve", fullName(student), "ecole", schoolName(event.tenantId()),
-                    "classe", className, "date", date);
-            StringBuilder body = new StringBuilder(fullName(student)).append(" le ").append(date).append(" : ");
-            body.append(entryTime != null ? "entrée " + entryTime : "entrée inconnue");
-            body.append(", ").append(exitTime != null ? "sortie " + exitTime : "sortie inconnue");
-            if (duration != null) body.append(" (").append(duration).append(" à l'école)");
-            body.append(".");
-            dispatch(event.tenantId(), CommunicationReason.GENERAL, "Présence du jour", body.toString(), vars, event.studentId());
+            Map<String, String> vars = Map.of("nom_eleve", fullName(student), "ecole", schoolName(event.tenantId()));
+            String body = fullName(student) + " reparti(e) à " + exitTime
+                    + (duration != null ? " (" + duration + " à l'école)" : "") + ".";
+            dispatch(event.tenantId(), CommunicationReason.GENERAL, "Départ de l'école", body, vars, event.studentId());
         });
     }
 
@@ -764,7 +773,21 @@ public class CommunicationEventListener {
 
     private String schoolName(Long tenantId) {
         if (tenantId == null) return "L'établissement";
-        return tenantInfoProvider.findTenantInfo(tenantId).map(TenantPublicInfo::schoolName).orElse("L'établissement");
+        return abbreviateSchoolType(tenantInfoProvider.findTenantInfo(tenantId).map(TenantPublicInfo::schoolName).orElse("L'établissement"));
+    }
+
+    // §retour fondateurs : réduire au maximum le texte des SMS — "Groupe Scolaire"/"Complexe Scolaire"
+    // sont des désignations génériques (pas le nom distinctif de l'école) qui alourdissent chaque SMS
+    // où le nom complet de l'école est inséré ({@code vars.get("ecole")}, "École X : ...", etc.),
+    // contrairement au sigle entre crochets (voir CommunicationService#send) qui les ignore déjà
+    // entièrement (voir SchoolCode#STOP_WORDS).
+    private static final java.util.regex.Pattern GROUPE_SCOLAIRE = java.util.regex.Pattern.compile("(?i)groupe\\s+scolaire");
+    private static final java.util.regex.Pattern COMPLEXE_SCOLAIRE = java.util.regex.Pattern.compile("(?i)complexe\\s+scolaire");
+
+    private static String abbreviateSchoolType(String name) {
+        if (name == null) return null;
+        String abbreviated = GROUPE_SCOLAIRE.matcher(name).replaceAll("GS");
+        return COMPLEXE_SCOLAIRE.matcher(abbreviated).replaceAll("CS");
     }
 
     private String fullName(StudentPublicInfo s) {

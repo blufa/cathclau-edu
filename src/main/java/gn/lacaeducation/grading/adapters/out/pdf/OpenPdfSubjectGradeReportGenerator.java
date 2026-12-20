@@ -14,6 +14,7 @@ import gn.lacaeducation.common.TenantInfoProvider;
 import gn.lacaeducation.common.TenantPublicInfo;
 import gn.lacaeducation.common.pdf.PremiumPageBackground;
 import gn.lacaeducation.common.pdf.RoundedCellBorder;
+import gn.lacaeducation.common.pdf.SchoolPdfHeader;
 import gn.lacaeducation.grading.application.port.in.GradeUseCase.ReleveAssessment;
 import gn.lacaeducation.grading.application.port.in.GradeUseCase.ReleveRow;
 import gn.lacaeducation.grading.application.port.in.GradeUseCase.ReleveSection;
@@ -261,7 +262,7 @@ class OpenPdfSubjectGradeReportGenerator implements SubjectGradeReportPdfGenerat
         t.setHorizontalAlignment(Element.ALIGN_CENTER);
         t.setSpacingBefore(mm(3));
         signatureCell(t, "Le Professeur principal", null);
-        signatureCell(t, "Le Principal", info != null ? info.director() : null);
+        signatureCell(t, "Le " + SchoolPdfHeader.directorTitle(info), info != null ? info.director() : null);
         doc.add(t);
     }
 

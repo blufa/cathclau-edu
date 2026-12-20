@@ -201,7 +201,7 @@ class StudentCardServiceTest {
     void create_usesConfiguredMatriculeFormatForCardNumber() {
         StudentCardService s = service();
         when(tenantInfoProvider.findTenantInfo(1L)).thenReturn(Optional.of(
-                new TenantPublicInfo(1L, "École Test", null, null, null, null, null, null, null, null, null,
+                new TenantPublicInfo(1L, "École Test", null, null, null, null, null, null, null, null, null, null,
                         null, null, null, null, null, null, null, "{PREFIXE}-CARTE-{NUM}", 4, null, false)));
         when(repo.countByTenantId(1L)).thenReturn(0L);
         when(repo.existsByTenantIdAndCardNumber(org.mockito.ArgumentMatchers.eq(1L), org.mockito.ArgumentMatchers.any()))

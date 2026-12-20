@@ -240,7 +240,7 @@ class OpenPdfMonthlyClassCentralizerGenerator implements MonthlyClassCentralizer
         PdfPCell right = new PdfPCell();
         right.setBorder(0);
         right.setHorizontalAlignment(Element.ALIGN_RIGHT);
-        Paragraph role = new Paragraph("Le Principal", font(FontFactory.HELVETICA_BOLD, 9.5f, DARK));
+        Paragraph role = new Paragraph("Le " + SchoolPdfHeader.directorTitle(info), font(FontFactory.HELVETICA_BOLD, 9.5f, DARK));
         role.setAlignment(Element.ALIGN_RIGHT);
         right.addElement(role);
         if (info != null && info.director() != null && !info.director().isBlank()) {

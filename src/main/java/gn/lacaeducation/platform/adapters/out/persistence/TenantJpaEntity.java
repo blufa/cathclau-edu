@@ -54,6 +54,11 @@ public class TenantJpaEntity {
 
     private String director;
 
+    /** Titre de signature des documents pédagogiques ("Principal" par défaut si vide) ; voir
+     * {@code Tenant#directorTitle}. */
+    @Column(name = "director_title")
+    private String directorTitle;
+
     /** Numéro dédié aux alertes automatiques (fondateur) ; voir {@code Tenant#founderPhone}. */
     @Column(name = "founder_phone")
     private String founderPhone;
@@ -64,6 +69,11 @@ public class TenantJpaEntity {
      * SUPER_ADMIN (§retour comptable : désactivé par défaut, trop de SMS reçus par le personnel). */
     @Column(name = "notify_staff_on_payment", nullable = false)
     private boolean notifyStaffOnPayment;
+
+    /** Une seule note par interrogation (pas de case Orale/Écrite) ; voir {@code Tenant#singleGradeEntry}.
+     * Réglable uniquement par le SUPER_ADMIN. Désactivé par défaut. */
+    @Column(name = "single_grade_entry", nullable = false)
+    private boolean singleGradeEntry;
 
     /** §censeur, école visitée : une seule évaluation mensuelle par matière compte directement comme
      * moyenne de cours du mois ; voir {@code Tenant#monthlyCountsAsCours}. Réglable par l'école
