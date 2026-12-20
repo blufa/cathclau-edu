@@ -4,6 +4,7 @@ import gn.lacaeducation.academics.AcademicsDataProvider;
 import gn.lacaeducation.academics.ClassPublicInfo;
 import gn.lacaeducation.academics.ScheduleSlotPublicInfo;
 import gn.lacaeducation.attendance.application.event.StudentAbsentEvent;
+import gn.lacaeducation.attendance.application.event.StudentEntryEvent;
 import gn.lacaeducation.attendance.application.event.StudentExitEvent;
 import gn.lacaeducation.attendance.application.port.in.StudentAttendanceUseCase.RecordAttendanceCommand;
 import gn.lacaeducation.attendance.application.port.out.AttendanceSettingsRepository;
@@ -36,6 +37,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -143,9 +145,8 @@ class StudentAttendanceServiceTest {
 
     @Test
     void recordEntry_neverPublishesStudentAbsentEvent() {
-        // §retour censeur : "lorsque l'élève scanne tu n'envoies pas le message" — le scan d'entrée ne
-        // déclenche plus aucun SMS, qu'il soit à l'heure (PRESENT) ou en retard (LATE) ; le seul SMS de
-        // présence part désormais au scan de SORTIE (voir recordExit_publishesStudentExitEvent_*).
+        // Le scan d'entrée ne déclenche jamais StudentAbsentEvent, qu'il soit à l'heure (PRESENT) ou
+        // en retard (LATE) — voir recordEntry_publishesStudentEntryEvent pour le SMS réellement envoyé.
         when(studentDataProvider.findCurrentClassId(10L)).thenReturn(Optional.of(20L));
         when(academicsProvider.findScheduleByClass(20L)).thenReturn(List.of());
         when(sessionResolver.currentBlock(any(), any(), any(), anyInt())).thenReturn(block("00:00", "23:59"));
@@ -158,6 +159,29 @@ class StudentAttendanceServiceTest {
         service.recordEntry(10L, null);
 
         verify(eventPublisher, never()).publishEvent(any(StudentAbsentEvent.class));
+    }
+
+    @Test
+    void recordEntry_publishesStudentEntryEvent() {
+        // §retour fondateurs : retour à un SMS par scan (entrée ET sortie) — plus un seul SMS combiné
+        // à la sortie.
+        when(studentDataProvider.findCurrentClassId(10L)).thenReturn(Optional.of(20L));
+        when(academicsProvider.findScheduleByClass(20L)).thenReturn(List.of());
+        when(sessionResolver.currentBlock(any(), any(), any(), anyInt())).thenReturn(block("00:00", "23:59"));
+        when(sessionResolver.graceDeadline(any(), anyInt(), any())).thenReturn(java.time.LocalTime.of(0, 0));
+        when(checkinRepository.save(any())).thenAnswer(i -> i.getArgument(0));
+        when(checkinRepository.findByStudentIdAndDate(eq(10L), any())).thenReturn(List.of());
+        when(repo.findByStudentIdAndClassIdAndDate(eq(10L), eq(20L), any())).thenReturn(Optional.empty());
+        when(repo.save(any())).thenAnswer(i -> { StudentAttendance a = i.getArgument(0); a.setId(1L); return a; });
+
+        service.recordEntry(10L, null);
+
+        ArgumentCaptor<Object> captor = ArgumentCaptor.forClass(Object.class);
+        verify(eventPublisher, atLeastOnce()).publishEvent(captor.capture());
+        StudentEntryEvent event = captor.getAllValues().stream()
+                .filter(StudentEntryEvent.class::isInstance).map(StudentEntryEvent.class::cast).findFirst().orElseThrow();
+        assertThat(event.studentId()).isEqualTo(10L);
+        assertThat(event.classId()).isEqualTo(20L);
     }
 
     @Test

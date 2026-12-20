@@ -1,6 +1,7 @@
 package gn.lacaeducation.attendance.application.service;
 import gn.lacaeducation.attendance.StudentAttendanceNotifier;
 import gn.lacaeducation.attendance.application.event.StudentAbsentEvent;
+import gn.lacaeducation.attendance.application.event.StudentEntryEvent;
 import gn.lacaeducation.attendance.application.event.StudentExitEvent;
 import gn.lacaeducation.academics.AcademicsDataProvider;
 import gn.lacaeducation.attendance.application.port.in.StudentAttendanceUseCase;
@@ -131,6 +132,9 @@ public class StudentAttendanceService implements StudentAttendanceUseCase, Stude
                 .scheduleSlotId(block.firstSlotId()).sessionStart(start).sessionEnd(end)
                 .checkInTime(now).lateMinutes(late).createdAt(LocalDateTime.now()).build());
         upsertDailyAttendance(studentId, classId, today);
+        // §retour fondateurs : retour à un SMS par scan (entrée ET sortie), plutôt que le seul SMS
+        // combiné à la sortie — voir StudentEntryEvent.
+        eventPublisher.publishEvent(new StudentEntryEvent(TenantContext.get(), studentId, classId, today, now, late));
         return checkin;
     }
 
@@ -208,9 +212,9 @@ public class StudentAttendanceService implements StudentAttendanceUseCase, Stude
         checkin.setEarlyMinutes(early);
         StudentCheckin saved = checkinRepository.save(checkin);
 
-        // Même notification que recordExit (§retour fondateurs) — cohérent avec recordManualEntry,
-        // qui notifie déjà lui aussi via upsertDailyAttendance quelle que soit la date saisie.
-        // `checkInTime` peut rester null ici (badge oublié toute la séance, aucune entrée connue) —
+        // Même notification que recordExit (§retour fondateurs) ; recordManualEntry publie de son
+        // côté sa propre StudentEntryEvent. `checkInTime` peut rester null ici (badge oublié toute la
+        // séance, aucune entrée connue) —
         // contrairement à recordExit, où l'entrée est obligatoire (voir son orElseThrow juste avant).
         LocalTime firstCheckInTime = checkinRepository.findByStudentIdAndDate(studentId, date).stream()
                 .map(StudentCheckin::getCheckInTime).filter(Objects::nonNull)
@@ -248,6 +252,7 @@ public class StudentAttendanceService implements StudentAttendanceUseCase, Stude
         checkin.setLateMinutes(late);
         StudentCheckin saved = checkinRepository.save(checkin);
         upsertDailyAttendance(studentId, classId, date);
+        eventPublisher.publishEvent(new StudentEntryEvent(TenantContext.get(), studentId, classId, date, checkInTime, late));
         return saved;
     }
 
@@ -326,9 +331,10 @@ public class StudentAttendanceService implements StudentAttendanceUseCase, Stude
     }
 
     /** Statut du jour toujours PRESENT depuis un scan (le retard reste représenté par lateMinutes > 0 —
-     * un scan ne peut jamais produire ABSENT, voir {@link #markAbsent}). Ne notifie plus le parent ici
-     * (§retour censeur : "lorsque l'élève scanne tu n'envoies pas le message") — le seul SMS de
-     * présence part au scan de SORTIE ({@link #recordExit}), combinant heure d'entrée et de sortie. */
+     * un scan ne peut jamais produire ABSENT, voir {@link #markAbsent}). Ne notifie jamais elle-même
+     * (la notification d'entrée, voir {@code StudentEntryEvent}, est publiée par l'appelant —
+     * {@link #recordEntry}/{@link #recordManualEntry} — avec l'heure exacte DE CE scan précis, jamais
+     * recalculée ici à partir du premier pointage du jour). */
     private void upsertDailyAttendance(Long studentId, Long classId, LocalDate today) {
         // Retard = celui du PREMIER pointage du jour uniquement (l'arrivée du matin) — jamais la somme
         // des lateMinutes de chaque créneau/période scanné dans la journée : un élève pointant à
