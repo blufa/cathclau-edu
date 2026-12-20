@@ -14,6 +14,7 @@ import gn.lacaeducation.common.TenantInfoProvider;
 import gn.lacaeducation.common.TenantPublicInfo;
 import gn.lacaeducation.common.pdf.PremiumPageBackground;
 import gn.lacaeducation.common.pdf.RoundedCellBorder;
+import gn.lacaeducation.common.pdf.SchoolPdfHeader;
 import gn.lacaeducation.grading.application.port.out.ClassResultSheetPdfGenerator;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
@@ -229,13 +230,14 @@ class OpenPdfClassResultSheetGenerator implements ClassResultSheetPdfGenerator {
         return rank == 1 ? "1er" : rank + "e";
     }
 
+    // Une seule ligne de signature (§retour censeur : "on ne peut pas être censeur et principal à la
+    // fois") — plus deux cases côte à côte pour la même personne sous deux titres différents.
     private static void signature(Document doc, TenantPublicInfo info) {
-        PdfPTable t = new PdfPTable(new float[]{1f, 1f});
-        t.setWidthPercentage(72);
+        PdfPTable t = new PdfPTable(new float[]{1f});
+        t.setWidthPercentage(36);
         t.setHorizontalAlignment(Element.ALIGN_CENTER);
         t.setSpacingBefore(mm(4));
-        signatureCell(t, "Le Censeur", null);
-        signatureCell(t, "Le Principal", info != null ? info.director() : null);
+        signatureCell(t, "Le " + SchoolPdfHeader.directorTitle(info), info != null ? info.director() : null);
         doc.add(t);
     }
 

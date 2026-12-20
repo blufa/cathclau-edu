@@ -634,7 +634,7 @@ class OpenPdfReportCardGenerator implements ReportCardPdfGenerator {
         faitA.setAlignment(Element.ALIGN_CENTER);
         sign.addCell(noBorderCell(faitA));
 
-        Paragraph role = new Paragraph("Le Principal", font(SANS_BOLD, FontFactory.HELVETICA_BOLD, 9, DARK_TEXT));
+        Paragraph role = new Paragraph("Le " + SchoolPdfHeader.directorTitle(info), font(SANS_BOLD, FontFactory.HELVETICA_BOLD, 9, DARK_TEXT));
         role.setAlignment(Element.ALIGN_CENTER);
         role.setSpacingBefore(2f);
         sign.addCell(noBorderCell(role));

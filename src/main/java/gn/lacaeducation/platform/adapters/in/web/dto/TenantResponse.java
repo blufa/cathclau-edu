@@ -22,6 +22,9 @@ public record TenantResponse(
     String country,
     String website,
     String director,
+    /** Titre de signature des documents pédagogiques ; vide/null = "Principal". Voir
+     * {@code Tenant#directorTitle}. */
+    String directorTitle,
     /** Numéro dédié aux alertes automatiques (fondateur) ; null = alertes envoyées aux comptes
      * SCHOOL_ADMIN (comportement historique). Voir {@code Tenant#founderPhone}. */
     String founderPhone,
@@ -70,7 +73,7 @@ public record TenantResponse(
         return new TenantResponse(
             tenant.getId(), tenant.getSchoolName(), tenant.getSlug(), tenant.getEmail(),
             tenant.getPhone(), tenant.getPhone2(), tenant.getLogo(), tenant.getBrandColor(), tenant.getAddress(), tenant.getCity(),
-            tenant.getCountry(), tenant.getWebsite(), tenant.getDirector(), tenant.getFounderPhone(),
+            tenant.getCountry(), tenant.getWebsite(), tenant.getDirector(), tenant.getDirectorTitle(), tenant.getFounderPhone(),
             tenant.getAccreditationNumber(), tenant.getOpeningAuthorization(),
             tenant.getMotto(), tenant.getSlogan(),
             tenant.getIre(), tenant.getDpeLabel(), tenant.getSousPrefectureLabel(),

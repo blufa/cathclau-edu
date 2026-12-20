@@ -46,6 +46,9 @@ public interface CreateTenantUseCase {
     record UpdateTenantCommand(String schoolName, String logo, String brandColor,
             String address, String city, String country, String phone, String phone2, String email,
             String website, String director,
+            /** Titre de signature des documents pédagogiques ; vide/null = "Principal". Voir
+             * {@code Tenant#directorTitle}. */
+            String directorTitle,
             /** Numéro dédié aux alertes automatiques (fondateur) ; voir {@code Tenant#founderPhone}. */
             String founderPhone,
             String accreditationNumber, String openingAuthorization,

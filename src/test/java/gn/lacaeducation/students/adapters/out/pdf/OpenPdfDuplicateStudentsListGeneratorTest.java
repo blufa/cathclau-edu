@@ -43,7 +43,7 @@ class OpenPdfDuplicateStudentsListGeneratorTest {
     void generate_groupWithParentDetails_producesValidPdf() {
         when(tenantInfoProvider.findTenantInfo(10L)).thenReturn(Optional.of(
                 new TenantPublicInfo(10L, "École Test", null, null, null, null, null, null, null,
-                        null, null, null, null, null, null, null, null, null, null, null, null, false)));
+                        null, null, null, null, null, null, null, null, null, null, null, null, null, false)));
 
         Group group = new Group("Amadou", "Diallo", "Diallo", List.of(
                 new Candidate(10L, "Amadou", "Diallo", null, 5L, "CM2", "Mamadou", "+224600000000",

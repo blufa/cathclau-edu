@@ -102,7 +102,7 @@ class OpenPdfAssessmentPlanGenerator implements AssessmentPlanPdfGenerator {
             sign.setHorizontalAlignment(Element.ALIGN_CENTER);
             sign.setSpacingBefore(24f);
             signatureCell(sign, "Le Chargé de cours");
-            signatureCell(sign, "Le Censeur");
+            signatureCell(sign, "Le " + SchoolPdfHeader.directorTitle(info));
             doc.add(sign);
 
             doc.close();

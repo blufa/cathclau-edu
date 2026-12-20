@@ -12,6 +12,7 @@ import com.lowagie.text.pdf.PdfWriter;
 import gn.lacaeducation.common.TenantInfoProvider;
 import gn.lacaeducation.common.TenantPublicInfo;
 import gn.lacaeducation.common.pdf.AdminDocumentLayout;
+import gn.lacaeducation.common.pdf.SchoolPdfHeader;
 import gn.lacaeducation.common.pdf.SchoolPdfPageFooter;
 import gn.lacaeducation.grading.application.port.out.AnnualReportCardPdfGenerator;
 import gn.lacaeducation.grading.domain.AnnualReportCard;
@@ -304,7 +305,7 @@ class OpenPdfAnnualReportCardGenerator implements AnnualReportCardPdfGenerator {
         faitA.setAlignment(Element.ALIGN_RIGHT);
         cell.addElement(faitA);
 
-        Paragraph role = new Paragraph("Le Principal", font(FontFactory.HELVETICA_BOLD, 10, DARK));
+        Paragraph role = new Paragraph("Le " + SchoolPdfHeader.directorTitle(info), font(FontFactory.HELVETICA_BOLD, 10, DARK));
         role.setAlignment(Element.ALIGN_RIGHT);
         role.setSpacingBefore(4f);
         cell.addElement(role);

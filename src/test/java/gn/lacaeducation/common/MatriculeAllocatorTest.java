@@ -12,7 +12,7 @@ class MatriculeAllocatorTest {
 
     private TenantInfoProvider providerWithFormat(String format) {
         TenantPublicInfo info = new TenantPublicInfo(1L, "École Test", null, null, null, null, null, null, null,
-                null, null, null, null, null, null, null, null, null, format, 4, null, false);
+                null, null, null, null, null, null, null, null, null, null, format, 4, null, false);
         return new TenantInfoProvider() {
             @Override public Optional<TenantPublicInfo> findTenantInfo(Long tenantId) { return Optional.of(info); }
             @Override public boolean isTenantActive(Long tenantId) { return true; }

@@ -48,7 +48,7 @@ class OpenPdfMonthlyClassCentralizerGeneratorTest {
     void generate_withRowsAndTenantBranding_stillProducesValidPdf() {
         when(tenantInfoProvider.findTenantInfo(10L)).thenReturn(Optional.of(
                 new TenantPublicInfo(10L, "École Test", null, null, null, null, null, null, null,
-                        null, null, null, null, null, null, null, null, null, null, null, null, false)));
+                        null, null, null, null, null, null, null, null, null, null, null, null, null, false)));
 
         List<SubjectColumn> subjects = List.of(
                 new SubjectColumn(1L, "Mathématiques", BigDecimal.valueOf(3)),

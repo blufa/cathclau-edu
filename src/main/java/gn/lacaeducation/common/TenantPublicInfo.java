@@ -11,6 +11,9 @@ public record TenantPublicInfo(Long id, String schoolName, String email, String 
                                String phone2,
                                String logo, String address, String city, String country,
                                String website, String director,
+                               /** Titre de signature des documents pédagogiques ; null/vide = "Principal"
+                                * (comportement historique). Voir {@code SchoolPdfHeader#directorTitle}. */
+                               String directorTitle,
                                String accreditationNumber, String openingAuthorization,
                                String brandColor,
                                /** Inspection régionale / direction préfectorale / sous-préfectorale de rattachement

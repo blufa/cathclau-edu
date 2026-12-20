@@ -54,6 +54,11 @@ public class TenantJpaEntity {
 
     private String director;
 
+    /** Titre de signature des documents pédagogiques ("Principal" par défaut si vide) ; voir
+     * {@code Tenant#directorTitle}. */
+    @Column(name = "director_title")
+    private String directorTitle;
+
     /** Numéro dédié aux alertes automatiques (fondateur) ; voir {@code Tenant#founderPhone}. */
     @Column(name = "founder_phone")
     private String founderPhone;
