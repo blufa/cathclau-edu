@@ -99,6 +99,16 @@ public class TenantController {
         tenantUseCase.setNotifyStaffOnPayment(id, enabled);
     }
 
+    @Operation(summary = "Active/désactive la saisie à une seule note par interrogation (pas de case "
+            + "Orale/Écrite) — pour les écoles (ex. collège public) où une interrogation ne comporte "
+            + "qu'une seule note écrite. Désactivé par défaut.")
+    @PatchMapping("/{id}/single-grade-entry")
+    @PreAuthorize("hasRole('SUPER_ADMIN')")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void setSingleGradeEntry(@PathVariable Long id, @RequestParam boolean enabled) {
+        tenantUseCase.setSingleGradeEntry(id, enabled);
+    }
+
     @Operation(summary = "Change tenant status (ACTIVATE | SUSPEND | ARCHIVE) via the lifecycle state machine")
     @PatchMapping("/{id}/status")
     @PreAuthorize("hasRole('SUPER_ADMIN')")

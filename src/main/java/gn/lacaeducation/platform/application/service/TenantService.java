@@ -171,6 +171,13 @@ public class TenantService implements CreateTenantUseCase, TenantEstablishmentTy
     }
 
     @Override
+    public void setSingleGradeEntry(Long id, boolean enabled) {
+        Tenant t = findById(id);
+        t.setSingleGradeEntry(enabled);
+        tenantRepository.save(t);
+    }
+
+    @Override
     public void setMonthlyCountsAsCours(Long id, boolean enabled) {
         Tenant t = findById(id);
         t.setMonthlyCountsAsCours(enabled);

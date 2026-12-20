@@ -65,6 +65,11 @@ public class TenantJpaEntity {
     @Column(name = "notify_staff_on_payment", nullable = false)
     private boolean notifyStaffOnPayment;
 
+    /** Une seule note par interrogation (pas de case Orale/Écrite) ; voir {@code Tenant#singleGradeEntry}.
+     * Réglable uniquement par le SUPER_ADMIN. Désactivé par défaut. */
+    @Column(name = "single_grade_entry", nullable = false)
+    private boolean singleGradeEntry;
+
     /** §censeur, école visitée : une seule évaluation mensuelle par matière compte directement comme
      * moyenne de cours du mois ; voir {@code Tenant#monthlyCountsAsCours}. Réglable par l'école
      * elle-même, désactivé par défaut. */

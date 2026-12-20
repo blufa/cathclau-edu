@@ -47,6 +47,13 @@ public class Tenant {
      * (son propre numéro). Réglable uniquement par le SUPER_ADMIN (§retour comptable : désactivé par
      * défaut, trop de SMS reçus par le personnel). Voir {@code CommunicationEventListener#notifyFounder}. */
     private boolean notifyStaffOnPayment;
+    /** Une seule note par interrogation (pas de case Orale/Écrite) — pour les écoles (ex. collège
+     * public) où une interrogation ne comporte qu'une seule note écrite. Réglable uniquement par le
+     * SUPER_ADMIN (évite un changement accidentel en cours d'année sur des évaluations déjà
+     * commencées). Désactivé par défaut (comportement Orale/Écrite inchangé). Lu côté professeur via
+     * {@code TenantBrandingController#BrandingResponse}, voir
+     * {@code assessment-editor.tsx#componentLabels}. */
+    private boolean singleGradeEntry;
     /** Numéro d'agrément de l'établissement (mention légale sur les documents officiels). */
     private String accreditationNumber;
     /** Référence de l'autorisation d'ouverture délivrée par le ministère. */

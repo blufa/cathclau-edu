@@ -52,6 +52,10 @@ public record TenantResponse(
      * réglable uniquement par le SUPER_ADMIN (voir TenantController#setNotifyStaffOnPayment), jamais
      * via {@link #from}/UpdateTenantRequest. Désactivé par défaut. */
     boolean notifyStaffOnPayment,
+    /** Une seule note par interrogation (pas de case Orale/Écrite) — réglable uniquement par le
+     * SUPER_ADMIN (voir TenantController#setSingleGradeEntry). Désactivé par défaut. Voir
+     * {@code Tenant#singleGradeEntry}. */
+    boolean singleGradeEntry,
     /** §censeur, école visitée : une seule évaluation mensuelle par matière compte comme moyenne de
      * cours du mois dans le calcul semestriel — réglable par l'école elle-même via
      * {@code SchoolProfileController}, contrairement à {@code notifyStaffOnPayment}. Désactivé par
@@ -75,7 +79,7 @@ public record TenantResponse(
             tenant.getStatus(), tenant.getTrialEndsAt(), tenant.getActivatedAt(), tenant.getCreatedAt(),
             temporaryPassword, tenant.getPrefectureId(),
             tenant.getMatriculeFormat(), tenant.getMatriculeDigits(),
-            tenant.isNotifyStaffOnPayment(), tenant.isMonthlyCountsAsCours()
+            tenant.isNotifyStaffOnPayment(), tenant.isSingleGradeEntry(), tenant.isMonthlyCountsAsCours()
         );
     }
 }

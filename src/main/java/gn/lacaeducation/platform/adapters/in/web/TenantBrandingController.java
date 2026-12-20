@@ -24,7 +24,11 @@ public class TenantBrandingController {
     // l'école) est imprimé sur les badges élève, pour joindre l'établissement en cas de besoin.
     public record BrandingResponse(Long tenantId, String schoolName, String logo, String brandColor,
                                     String motto, String slogan, String ire, String dpeLabel,
-                                    String sousPrefectureLabel, String phone, String phone2, String address, String email) {}
+                                    String sousPrefectureLabel, String phone, String phone2, String address, String email,
+                                    // Pas vraiment du "branding" mais lu ici pour la même raison : tout utilisateur connecté
+                                    // du tenant (dont les professeurs) doit savoir si l'école est en mode "une seule note"
+                                    // pour adapter la grille de saisie des interrogations (voir componentLabels côté front).
+                                    boolean singleGradeEntry) {}
     public record BrandingRequest(String logo, String brandColor) {}
 
     @Operation(summary = "Get the current school's branding")
@@ -42,6 +46,7 @@ public class TenantBrandingController {
 
     private BrandingResponse toResponse(Tenant t) {
         return new BrandingResponse(t.getId(), t.getSchoolName(), t.getLogo(), t.getBrandColor(), t.getMotto(), t.getSlogan(),
-                t.getIre(), t.getDpeLabel(), t.getSousPrefectureLabel(), t.getPhone(), t.getPhone2(), t.getAddress(), t.getEmail());
+                t.getIre(), t.getDpeLabel(), t.getSousPrefectureLabel(), t.getPhone(), t.getPhone2(), t.getAddress(), t.getEmail(),
+                t.isSingleGradeEntry());
     }
 }
