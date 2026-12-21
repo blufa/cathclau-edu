@@ -109,6 +109,16 @@ public class TenantController {
         tenantUseCase.setSingleGradeEntry(id, enabled);
     }
 
+    @Operation(summary = "Active/désactive le mode \"École publique\" : simplifie le tableau de bord "
+            + "(plus de cartes liées à la scolarité payante, une carte \"Recettes d'inscription\" à la "
+            + "place) et l'écran d'inscription (plus d'exonération/paiement mensuel). Désactivé par défaut.")
+    @PatchMapping("/{id}/public-school")
+    @PreAuthorize("hasRole('SUPER_ADMIN')")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void setPublicSchool(@PathVariable Long id, @RequestParam boolean enabled) {
+        tenantUseCase.setPublicSchool(id, enabled);
+    }
+
     @Operation(summary = "Change tenant status (ACTIVATE | SUSPEND | ARCHIVE) via the lifecycle state machine")
     @PatchMapping("/{id}/status")
     @PreAuthorize("hasRole('SUPER_ADMIN')")
