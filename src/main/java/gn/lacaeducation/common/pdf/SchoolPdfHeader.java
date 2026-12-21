@@ -10,11 +10,17 @@ import com.lowagie.text.Phrase;
 import com.lowagie.text.Rectangle;
 import com.lowagie.text.pdf.PdfPCell;
 import com.lowagie.text.pdf.PdfPTable;
+import gn.lacaeducation.common.SchoolCode;
 import gn.lacaeducation.common.TenantInfoProvider;
 import gn.lacaeducation.common.TenantPublicInfo;
 import lombok.extern.slf4j.Slf4j;
 
 import java.awt.Color;
+import java.awt.Graphics2D;
+import java.awt.RenderingHints;
+import java.awt.image.BufferedImage;
+import java.io.ByteArrayOutputStream;
+import javax.imageio.ImageIO;
 
 /**
  * En-tête officiel de l'école, partagé par tous les documents PDF (factures, reçus, bulletins,
@@ -127,7 +133,7 @@ public final class SchoolPdfHeader {
         logoCell.setBorder(0);
         logoCell.setHorizontalAlignment(Element.ALIGN_CENTER);
         logoCell.setVerticalAlignment(Element.ALIGN_MIDDLE);
-        Image logo = loadLogo(info.logo());
+        Image logo = loadLogoOrPlaceholder(info);
         if (logo != null) {
             // Retour comptable : logo trop petit sur le reçu — agrandi une 2e fois (66 → 90).
             logo.scaleToFit(90, 90);
@@ -236,6 +242,44 @@ public final class SchoolPdfHeader {
             return Image.getInstance(new java.net.URI(url).toURL());
         } catch (Exception e) {
             log.warn("Logo école illisible ({}) : {}", url, e.getMessage());
+            return null;
+        }
+    }
+
+    /** Logo de l'école si configuré, sinon un rond avec son sigle (§retour fondateur : "les écoles
+     * publiques n'ont pas de logo") — jamais le logo de la plateforme elle-même sur le document
+     * officiel d'une école tierce. À utiliser à la place de {@link #loadLogo} partout où une image
+     * vide/absente serait visible sur le document (pas pour une photo d'élève/employé, qui reste
+     * {@code loadLogo} tel quel — absence normale, pas de substitut générique pertinent). */
+    public static Image loadLogoOrPlaceholder(TenantPublicInfo info) {
+        Image logo = loadLogo(info != null ? info.logo() : null);
+        return logo != null ? logo : placeholderLogo(info);
+    }
+
+    private static Image placeholderLogo(TenantPublicInfo info) {
+        try {
+            String sigle = SchoolCode.prefix(info != null ? info.schoolName() : null);
+            Color brand = parseColor(info != null ? info.brandColor() : null);
+            int size = 180;
+            BufferedImage buffered = new BufferedImage(size, size, BufferedImage.TYPE_INT_ARGB);
+            Graphics2D g = buffered.createGraphics();
+            g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+            g.setColor(brand);
+            g.fillOval(0, 0, size, size);
+            g.setColor(Color.WHITE);
+            int fontSize = sigle.length() <= 2 ? size / 3 : size / 4;
+            java.awt.Font awtFont = new java.awt.Font("SansSerif", java.awt.Font.BOLD, fontSize);
+            g.setFont(awtFont);
+            java.awt.FontMetrics metrics = g.getFontMetrics();
+            int textX = (size - metrics.stringWidth(sigle)) / 2;
+            int textY = (size - metrics.getHeight()) / 2 + metrics.getAscent();
+            g.drawString(sigle, textX, textY);
+            g.dispose();
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            ImageIO.write(buffered, "png", out);
+            return Image.getInstance(out.toByteArray());
+        } catch (Exception e) {
+            log.warn("Logo de substitution non généré : {}", e.getMessage());
             return null;
         }
     }

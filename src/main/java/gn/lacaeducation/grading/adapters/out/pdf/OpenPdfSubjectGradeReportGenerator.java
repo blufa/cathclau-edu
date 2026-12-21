@@ -98,7 +98,7 @@ class OpenPdfSubjectGradeReportGenerator implements SubjectGradeReportPdfGenerat
         logoCell.setFixedHeight(mm(16));
         logoCell.setVerticalAlignment(Element.ALIGN_MIDDLE);
         logoCell.setCellEvent(RoundedCellBorder.fillAndBorder(mm(2), WHITE, BORDER, 0.8f));
-        com.lowagie.text.Image logo = info != null ? gn.lacaeducation.common.pdf.SchoolPdfHeader.loadLogo(info.logo()) : null;
+        com.lowagie.text.Image logo = gn.lacaeducation.common.pdf.SchoolPdfHeader.loadLogoOrPlaceholder(info);
         if (logo != null) {
             logo.scaleToFit(mm(13), mm(13));
             logo.setAlignment(Element.ALIGN_MIDDLE);

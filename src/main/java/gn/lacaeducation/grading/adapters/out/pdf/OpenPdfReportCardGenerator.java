@@ -141,7 +141,7 @@ class OpenPdfReportCardGenerator implements ReportCardPdfGenerator {
         logoCell.setFixedHeight(mm(21));
         logoCell.setVerticalAlignment(Element.ALIGN_MIDDLE);
         logoCell.setCellEvent(RoundedCellBorder.fillAndBorder(mm(2), WHITE, BORDER, 0.8f));
-        Image logo = info != null ? SchoolPdfHeader.loadLogo(info.logo()) : null;
+        Image logo = SchoolPdfHeader.loadLogoOrPlaceholder(info);
         if (logo != null) {
             logo.scaleToFit(mm(18), mm(18));
             logo.setAlignment(Element.ALIGN_MIDDLE);
