@@ -75,6 +75,11 @@ public class TenantJpaEntity {
     @Column(name = "single_grade_entry", nullable = false)
     private boolean singleGradeEntry;
 
+    /** École publique, sans scolarité payante ; voir {@code Tenant#publicSchool}. Réglable
+     * uniquement par le SUPER_ADMIN. Désactivé par défaut. */
+    @Column(name = "public_school", nullable = false)
+    private boolean publicSchool;
+
     /** §censeur, école visitée : une seule évaluation mensuelle par matière compte directement comme
      * moyenne de cours du mois ; voir {@code Tenant#monthlyCountsAsCours}. Réglable par l'école
      * elle-même, désactivé par défaut. */

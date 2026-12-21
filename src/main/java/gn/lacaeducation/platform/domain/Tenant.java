@@ -59,6 +59,13 @@ public class Tenant {
      * {@code TenantBrandingController#BrandingResponse}, voir
      * {@code assessment-editor.tsx#componentLabels}. */
     private boolean singleGradeEntry;
+    /** École publique, sans scolarité payante — seulement inscription/réinscription. Simplifie le
+     * tableau de bord (plus de cartes liées à l'encaissé/la caisse/l'état financier, une carte
+     * "Recettes d'inscription" à la place) et l'écran d'inscription (plus d'exonération/paiement
+     * mensuel, sans objet). Réglable uniquement par le SUPER_ADMIN, mêmes raisons que
+     * {@link #singleGradeEntry}. Désactivé par défaut. Lu via
+     * {@code TenantBrandingController#BrandingResponse}. */
+    private boolean publicSchool;
     /** Numéro d'agrément de l'établissement (mention légale sur les documents officiels). */
     private String accreditationNumber;
     /** Référence de l'autorisation d'ouverture délivrée par le ministère. */

@@ -179,6 +179,13 @@ public class TenantService implements CreateTenantUseCase, TenantEstablishmentTy
     }
 
     @Override
+    public void setPublicSchool(Long id, boolean enabled) {
+        Tenant t = findById(id);
+        t.setPublicSchool(enabled);
+        tenantRepository.save(t);
+    }
+
+    @Override
     public void setMonthlyCountsAsCours(Long id, boolean enabled) {
         Tenant t = findById(id);
         t.setMonthlyCountsAsCours(enabled);

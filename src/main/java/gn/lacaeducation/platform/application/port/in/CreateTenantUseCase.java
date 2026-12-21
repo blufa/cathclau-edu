@@ -23,6 +23,9 @@ public interface CreateTenantUseCase {
     /** Réservé au SUPER_ADMIN (évite qu'une école change la forme de saisie d'évaluations déjà
      * commencées en cours d'année). Voir {@code Tenant#singleGradeEntry}. */
     void setSingleGradeEntry(Long id, boolean enabled);
+    /** Réservé au SUPER_ADMIN (évite qu'une école bascule elle-même ce mode par erreur). Voir
+     * {@code Tenant#publicSchool}. */
+    void setPublicSchool(Long id, boolean enabled);
     /** Self-service (contrairement à {@link #setNotifyStaffOnPayment}) : l'école active elle-même
      * ce réglage via {@code SchoolProfileController}. Voir {@code Tenant#monthlyCountsAsCours}. */
     void setMonthlyCountsAsCours(Long id, boolean enabled);

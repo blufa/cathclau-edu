@@ -28,7 +28,10 @@ public class TenantBrandingController {
                                     // Pas vraiment du "branding" mais lu ici pour la même raison : tout utilisateur connecté
                                     // du tenant (dont les professeurs) doit savoir si l'école est en mode "une seule note"
                                     // pour adapter la grille de saisie des interrogations (voir componentLabels côté front).
-                                    boolean singleGradeEntry) {}
+                                    boolean singleGradeEntry,
+                                    // Même raison : le tableau de bord et l'écran d'inscription doivent savoir si l'école
+                                    // est publique (sans scolarité payante) pour masquer les cartes/sections sans objet.
+                                    boolean publicSchool) {}
     public record BrandingRequest(String logo, String brandColor) {}
 
     @Operation(summary = "Get the current school's branding")
@@ -47,6 +50,6 @@ public class TenantBrandingController {
     private BrandingResponse toResponse(Tenant t) {
         return new BrandingResponse(t.getId(), t.getSchoolName(), t.getLogo(), t.getBrandColor(), t.getMotto(), t.getSlogan(),
                 t.getIre(), t.getDpeLabel(), t.getSousPrefectureLabel(), t.getPhone(), t.getPhone2(), t.getAddress(), t.getEmail(),
-                t.isSingleGradeEntry());
+                t.isSingleGradeEntry(), t.isPublicSchool());
     }
 }
