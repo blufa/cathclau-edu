@@ -110,7 +110,7 @@ class OpenPdfHonorRollGenerator implements HonorRollPdfGenerator {
         logoCell.setFixedHeight(mm(15));
         logoCell.setVerticalAlignment(Element.ALIGN_MIDDLE);
         logoCell.setBackgroundColor(WHITE);
-        Image logo = info != null ? SchoolPdfHeader.loadLogo(info.logo()) : null;
+        Image logo = SchoolPdfHeader.loadLogoOrPlaceholder(info);
         if (logo != null) {
             logo.scaleToFit(mm(12), mm(12));
             logo.setAlignment(Element.ALIGN_MIDDLE);
@@ -389,7 +389,7 @@ class OpenPdfHonorRollGenerator implements HonorRollPdfGenerator {
         PdfPCell logoCell = new PdfPCell();
         logoCell.setBorder(0);
         logoCell.setVerticalAlignment(Element.ALIGN_MIDDLE);
-        Image logo = info != null ? SchoolPdfHeader.loadLogo(info.logo()) : null;
+        Image logo = SchoolPdfHeader.loadLogoOrPlaceholder(info);
         PdfPTable logoInner = new PdfPTable(new float[]{1f, 4f});
         logoInner.setWidthPercentage(100);
         PdfPCell logoImgCell = new PdfPCell();

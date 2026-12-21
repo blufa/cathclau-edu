@@ -57,7 +57,7 @@ final class BulletinHeader {
         logoCell.setBorder(0);
         logoCell.setHorizontalAlignment(Element.ALIGN_CENTER);
         logoCell.setVerticalAlignment(Element.ALIGN_MIDDLE);
-        Image logo = SchoolPdfHeader.loadLogo(info.logo());
+        Image logo = SchoolPdfHeader.loadLogoOrPlaceholder(info);
         if (logo != null) {
             logo.scaleToFit(90, 90);
             logo.setAlignment(Element.ALIGN_MIDDLE);
