@@ -59,6 +59,9 @@ public record TenantResponse(
      * SUPER_ADMIN (voir TenantController#setSingleGradeEntry). Désactivé par défaut. Voir
      * {@code Tenant#singleGradeEntry}. */
     boolean singleGradeEntry,
+    /** École publique, sans scolarité payante — réglable uniquement par le SUPER_ADMIN (voir
+     * TenantController#setPublicSchool). Désactivé par défaut. Voir {@code Tenant#publicSchool}. */
+    boolean publicSchool,
     /** §censeur, école visitée : une seule évaluation mensuelle par matière compte comme moyenne de
      * cours du mois dans le calcul semestriel — réglable par l'école elle-même via
      * {@code SchoolProfileController}, contrairement à {@code notifyStaffOnPayment}. Désactivé par
@@ -82,7 +85,7 @@ public record TenantResponse(
             tenant.getStatus(), tenant.getTrialEndsAt(), tenant.getActivatedAt(), tenant.getCreatedAt(),
             temporaryPassword, tenant.getPrefectureId(),
             tenant.getMatriculeFormat(), tenant.getMatriculeDigits(),
-            tenant.isNotifyStaffOnPayment(), tenant.isSingleGradeEntry(), tenant.isMonthlyCountsAsCours()
+            tenant.isNotifyStaffOnPayment(), tenant.isSingleGradeEntry(), tenant.isPublicSchool(), tenant.isMonthlyCountsAsCours()
         );
     }
 }
