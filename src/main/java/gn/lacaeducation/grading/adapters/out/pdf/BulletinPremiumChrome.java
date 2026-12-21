@@ -70,7 +70,7 @@ public final class BulletinPremiumChrome {
         logoCell.setFixedHeight(mm(16));
         logoCell.setVerticalAlignment(Element.ALIGN_MIDDLE);
         logoCell.setCellEvent(RoundedCellBorder.fillAndBorder(mm(2), WHITE, BORDER, 0.8f));
-        Image logo = info != null ? SchoolPdfHeader.loadLogo(info.logo()) : null;
+        Image logo = SchoolPdfHeader.loadLogoOrPlaceholder(info);
         if (logo != null) {
             logo.scaleToFit(mm(18), mm(18));
             logo.setAlignment(Element.ALIGN_MIDDLE);

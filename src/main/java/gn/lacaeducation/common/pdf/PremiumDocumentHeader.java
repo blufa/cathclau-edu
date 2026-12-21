@@ -48,7 +48,7 @@ public final class PremiumDocumentHeader {
         // Pas de fond/bordure derrière le logo (demande utilisateur) — le logo flotte directement sur
         // le fond crème de la page, sans boîte blanche qui tranche visuellement une fois un vrai logo
         // (souvent déjà sur fond blanc/transparent) en place.
-        Image logo = info != null ? SchoolPdfHeader.loadLogo(info.logo()) : null;
+        Image logo = SchoolPdfHeader.loadLogoOrPlaceholder(info);
         if (logo != null) {
             logo.scaleToFit(mm(16), mm(16));
             logo.setAlignment(Element.ALIGN_MIDDLE);

@@ -103,7 +103,7 @@ class OpenPdfClassResultSheetGenerator implements ClassResultSheetPdfGenerator {
         logoCell.setFixedHeight(mm(19));
         logoCell.setVerticalAlignment(Element.ALIGN_MIDDLE);
         logoCell.setCellEvent(RoundedCellBorder.fillAndBorder(mm(2), WHITE, BORDER, 0.8f));
-        com.lowagie.text.Image logo = info != null ? gn.lacaeducation.common.pdf.SchoolPdfHeader.loadLogo(info.logo()) : null;
+        com.lowagie.text.Image logo = gn.lacaeducation.common.pdf.SchoolPdfHeader.loadLogoOrPlaceholder(info);
         if (logo != null) {
             logo.scaleToFit(mm(16), mm(16));
             logo.setAlignment(Element.ALIGN_MIDDLE);

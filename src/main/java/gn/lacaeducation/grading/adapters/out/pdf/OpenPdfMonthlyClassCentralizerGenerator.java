@@ -86,7 +86,7 @@ class OpenPdfMonthlyClassCentralizerGenerator implements MonthlyClassCentralizer
         PdfPCell logoCell = new PdfPCell();
         logoCell.setBorder(0);
         logoCell.setVerticalAlignment(Element.ALIGN_TOP);
-        Image logo = info != null ? SchoolPdfHeader.loadLogo(info.logo()) : null;
+        Image logo = SchoolPdfHeader.loadLogoOrPlaceholder(info);
         if (logo != null) {
             logo.scaleToFit(40, 40);
             logoCell.addElement(logo);
